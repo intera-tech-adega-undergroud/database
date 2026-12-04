@@ -11,6 +11,7 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/diagnostico_pre_migracao.sql` | Só `SELECT`. Rode **antes** das migrations num banco com dados reais: lista duplicados, ml inválido, doses sem pai etc. |
 | `validacao/cenarios_aceite_step0.sql` | Cenários de aceite (pagamento dividido, caixa, preço, ml...). Roda numa transação com `ROLLBACK`; todas as linhas devem mostrar `PASS`. |
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
+| `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 
 ## Banco novo
 
@@ -32,6 +33,9 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
    continua funcionando sem alteração de código.
 6. A `011` só acrescenta `CHECK`s, um valor de enum e uma coluna na view. O back-end atual não cancela vendas
    nem grava `movimento_caixa`, então continua funcionando; o código do passo 2 precisa respeitar as novas regras.
+7. A `012` só cria tabelas, uma coluna `NULL`, um valor de enum e uma coluna na view: o back-end atual continua
+   funcionando. Duas regras da devolução ficam no serviço (o MySQL não tem `CHECK` entre tabelas): quantidade
+   devolvida <= vendida e soma dos itens = `valor_total`. As consultas de conferência estão no cenário da 012.
 
 ## Convenção das migrations
 
@@ -51,8 +55,9 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
 | `evento_pagamento` | N pagamentos por evento: valor recebido, valor aplicado e troco |
 | `caixa`, `movimento_caixa` | abertura/fechamento e movimentações (entrada adicional, sangria, devolução) |
 | `historico_preco_produto` | preço anterior e novo, usuário, data e origem (trigger da `008`) |
-| `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste |
+| `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste, cancelamento de dose |
 | `movimento_estoque` | razão do estoque em unidades, com saldo anterior e posterior |
+| `devolucao`, `devolucao_item` | devolução parcial: venda, caixa, forma de reembolso, motivo e itens (volta ou não ao estoque) |
 | `vw_caixa_resumo` (view) | esperado = fundo + dinheiro líquido + entradas - sangrias - devoluções |
 
 ## Tabelas dos microsserviços

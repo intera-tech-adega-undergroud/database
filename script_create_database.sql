@@ -277,6 +277,7 @@ CREATE TABLE movimento_caixa (
     id_funcionario INT NOT NULL,
     id_evento INT NULL,
     criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    id_devolucao INT NULL,  -- FK para devolucao criada na seção 21 (migration 012)
     CONSTRAINT fk_movimento_caixa_caixa FOREIGN KEY (id_caixa) REFERENCES caixa(id_caixa),
     CONSTRAINT fk_movimento_caixa_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
     CONSTRAINT fk_movimento_caixa_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
@@ -284,10 +285,12 @@ CREATE TABLE movimento_caixa (
     CONSTRAINT chk_movimento_caixa_motivo CHECK (CHAR_LENGTH(TRIM(motivo)) > 0),
     -- Devolução em dinheiro sempre ligada a uma venda; sangria e entrada adicional nunca (migration 011).
     CONSTRAINT chk_movimento_caixa_evento CHECK ((tipo = 'DEVOLUCAO_DINHEIRO') = (id_evento IS NOT NULL)),
+    -- Só devolução em dinheiro pode apontar para uma devolução parcial (migration 012).
+    CONSTRAINT chk_movimento_caixa_devolucao CHECK (id_devolucao IS NULL OR tipo = 'DEVOLUCAO_DINHEIRO'),
     INDEX idx_movimento_caixa_caixa (id_caixa, criado_em)
 );
 
--- 18. Histórico de preços (alimentado pelas triggers da seção 22)
+-- 18. Histórico de preços (alimentado pelas triggers da seção 24)
 CREATE TABLE historico_preco_produto (
     id_historico_preco INT PRIMARY KEY AUTO_INCREMENT,
     id_produto INT NOT NULL,
@@ -334,7 +337,7 @@ CREATE TABLE movimento_volume (
 CREATE TABLE movimento_estoque (
     id_movimento_estoque INT PRIMARY KEY AUTO_INCREMENT,
     id_produto INT NOT NULL,
-    tipo ENUM('ENTRADA','VENDA','CANCELAMENTO','PERDA','AMOSTRA','AJUSTE','ABERTURA_GARRAFA') NOT NULL,
+    tipo ENUM('ENTRADA','VENDA','CANCELAMENTO','PERDA','AMOSTRA','AJUSTE','ABERTURA_GARRAFA','DEVOLUCAO') NOT NULL,
     quantidade_delta INT NOT NULL,
     saldo_anterior INT NOT NULL,
     saldo_posterior INT NOT NULL,
@@ -350,9 +353,52 @@ CREATE TABLE movimento_estoque (
     INDEX idx_movimento_estoque_evento (id_evento)
 );
 
--- 21. Resumo do caixa: mesma fórmula para fechamento, histórico e resumos
+-- 21. Devolução parcial de venda (cabeçalho). A venda continua CONCLUIDA; o cancelamento total usa tbl_evento.
+-- id_caixa = caixa onde a devolução foi feita (pode ser diferente do da venda); reembolso em qualquer forma.
+-- Regras do serviço: quantidade devolvida <= vendida; soma de devolucao_item.valor = valor_total.
+CREATE TABLE devolucao (
+    id_devolucao INT PRIMARY KEY AUTO_INCREMENT,
+    id_evento INT NOT NULL,
+    id_caixa INT NOT NULL,
+    id_funcionario INT NOT NULL,
+    id_forma_reembolso INT NOT NULL,
+    motivo VARCHAR(255) NOT NULL,
+    valor_total DECIMAL(10,2) NOT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_devolucao_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
+    CONSTRAINT fk_devolucao_caixa FOREIGN KEY (id_caixa) REFERENCES caixa(id_caixa),
+    CONSTRAINT fk_devolucao_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
+    CONSTRAINT fk_devolucao_forma_reembolso FOREIGN KEY (id_forma_reembolso) REFERENCES dmsao_forma_pagamento(id_forma_pagamento),
+    CONSTRAINT chk_devolucao_valor CHECK (valor_total >= 0),
+    CONSTRAINT chk_devolucao_motivo CHECK (CHAR_LENGTH(TRIM(motivo)) > 0),
+    INDEX idx_devolucao_evento (id_evento),
+    INDEX idx_devolucao_caixa (id_caixa, criado_em)
+);
+
+ALTER TABLE movimento_caixa
+    ADD CONSTRAINT fk_movimento_caixa_devolucao FOREIGN KEY (id_devolucao) REFERENCES devolucao(id_devolucao);
+
+-- 22. Itens devolvidos (o mesmo produto pode ter duas linhas: uma que volta ao estoque e outra que não)
+CREATE TABLE devolucao_item (
+    id_devolucao_item INT PRIMARY KEY AUTO_INCREMENT,
+    id_devolucao INT NOT NULL,
+    id_produto INT NOT NULL,
+    quantidade INT NOT NULL,
+    valor DECIMAL(10,2) NOT NULL,
+    retorna_estoque TINYINT(1) NOT NULL,
+    CONSTRAINT fk_devolucao_item_devolucao FOREIGN KEY (id_devolucao) REFERENCES devolucao(id_devolucao),
+    CONSTRAINT fk_devolucao_item_produto FOREIGN KEY (id_produto) REFERENCES tbl_produto(id_produto),
+    CONSTRAINT chk_devolucao_item_quantidade CHECK (quantidade > 0),
+    CONSTRAINT chk_devolucao_item_valor CHECK (valor >= 0),
+    CONSTRAINT chk_devolucao_item_retorna CHECK (retorna_estoque IN (0, 1)),
+    INDEX idx_devolucao_item_devolucao (id_devolucao),
+    INDEX idx_devolucao_item_produto (id_produto)
+);
+
+-- 23. Resumo do caixa: mesma fórmula para fechamento, histórico e resumos
 -- esperado = fundo inicial + recebimentos líquidos em dinheiro + entradas adicionais - sangrias - devoluções em dinheiro
 -- recebimentos_eletronicos_cancelados: Pix/cartão de vendas canceladas (informativo; não entra no esperado).
+-- estornos_eletronicos: devoluções reembolsadas fora do dinheiro e do fiado, no caixa da devolução (informativo).
 CREATE OR REPLACE VIEW vw_caixa_resumo AS
 SELECT t.*,
        t.valor_contado - t.valor_esperado_calculado AS diferenca_calculada
@@ -371,7 +417,8 @@ FROM (
            c.fundo_inicial + COALESCE(r.dinheiro, 0) + COALESCE(m.entradas, 0)
                - COALESCE(m.sangrias, 0) - COALESCE(m.devolucoes, 0) AS valor_esperado_calculado,
            c.valor_contado,
-           COALESCE(r.eletronico_cancelado, 0) AS recebimentos_eletronicos_cancelados
+           COALESCE(r.eletronico_cancelado, 0) AS recebimentos_eletronicos_cancelados,
+           COALESCE(d.estornos_eletronicos, 0) AS estornos_eletronicos
     FROM caixa c
     LEFT JOIN (
         SELECT e.id_caixa,
@@ -393,9 +440,17 @@ FROM (
         FROM movimento_caixa
         GROUP BY id_caixa
     ) m ON m.id_caixa = c.id_caixa
+    LEFT JOIN (
+        SELECT dv.id_caixa,
+               SUM(dv.valor_total) AS estornos_eletronicos
+        FROM devolucao dv
+        JOIN dmsao_forma_pagamento f ON f.id_forma_pagamento = dv.id_forma_reembolso
+        WHERE f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0
+        GROUP BY dv.id_caixa
+    ) d ON d.id_caixa = c.id_caixa
 ) t;
 
--- 22. Triggers do histórico de preços (exigem privilégio TRIGGER; com binlog ligado veja migrations/008)
+-- 24. Triggers do histórico de preços (exigem privilégio TRIGGER; com binlog ligado veja migrations/008)
 DELIMITER $$
 
 DROP TRIGGER IF EXISTS trg_produto_historico_preco_bu$$
