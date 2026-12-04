@@ -78,10 +78,11 @@ CALL adega_t_igual('Vínculo: vendas do caixa 1 (operador 2)', 2, (SELECT COUNT(
 CALL adega_t_igual('Vínculo: vendas do caixa 2 (operador 3)', 1, (SELECT COUNT(*) FROM tbl_evento WHERE id_caixa = @caixa2));
 
 -- ===== Movimentações do caixa 1 =====
-INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario) VALUES
-(@caixa1, 'ENTRADA_ADICIONAL', 20.00, 'Reforço de troco', 1),
-(@caixa1, 'SANGRIA', 30.00, 'Retirada para o cofre', 1),
-(@caixa1, 'DEVOLUCAO_DINHEIRO', 5.00, 'Devolução de produto', 2);
+-- Desde a migration 011, devolução em dinheiro exige a venda de origem (id_evento).
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento) VALUES
+(@caixa1, 'ENTRADA_ADICIONAL', 20.00, 'Reforço de troco', 1, NULL),
+(@caixa1, 'SANGRIA', 30.00, 'Retirada para o cofre', 1, NULL),
+(@caixa1, 'DEVOLUCAO_DINHEIRO', 5.00, 'Devolução de produto', 2, @v2);
 
 -- esperado = 100 (fundo) + 8 + 38 (dinheiro líquido, sem o troco) + 20 - 30 - 5 = 131
 CALL adega_t_igual('Caixa 1: dinheiro esperado (fundo + dinheiro líquido + entradas - sangrias - devoluções)', 131.00,

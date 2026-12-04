@@ -10,6 +10,7 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `modelagem_database_adega_underground.mwb` | Modelagem no MySQL Workbench. |
 | `validacao/diagnostico_pre_migracao.sql` | Só `SELECT`. Rode **antes** das migrations num banco com dados reais: lista duplicados, ml inválido, doses sem pai etc. |
 | `validacao/cenarios_aceite_step0.sql` | Cenários de aceite (pagamento dividido, caixa, preço, ml...). Roda numa transação com `ROLLBACK`; todas as linhas devem mostrar `PASS`. |
+| `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 
 ## Banco novo
 
@@ -29,6 +30,8 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
    (vendas feitas pelo back-end antigo depois da 004 entram sem valor).
 5. As migrations 003 a 010 só adicionam colunas com `NULL`/`DEFAULT` e novas tabelas: o back-end atual
    continua funcionando sem alteração de código.
+6. A `011` só acrescenta `CHECK`s, um valor de enum e uma coluna na view. O back-end atual não cancela vendas
+   nem grava `movimento_caixa`, então continua funcionando; o código do passo 2 precisa respeitar as novas regras.
 
 ## Convenção das migrations
 

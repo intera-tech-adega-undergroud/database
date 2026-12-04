@@ -45,6 +45,7 @@ Script incremental: `migrations/001_create_notification_stock_alert_sent.sql`.
 | `008_triggers_historico_preco.sql` | triggers `trg_produto_historico_preco_bu` e `_ai`; exigem privilégio de trigger (erro 1419 com binlog) |
 | `009_estoque_e_volume.sql` | `versao` (lock otimista) em produto e unidade; status `ESGOTADA`, `CHECK` de ml; tabelas `movimento_volume` e `movimento_estoque` |
 | `010_produto_custo_imagem_indices.sql` | `tbl_produto.custo_unitario DECIMAL(10,2)` (`valor_compra INT` fica até a entidade migrar), `imagem` 255, índices de `tbl_evento` |
+| `011_caixa_movimentos_e_cancelamento.sql` | `CHECK`s: venda cancelada exige data, autor e motivo; motivo de `movimento_caixa` não vazio; `DEVOLUCAO_DINHEIRO` ⇔ `id_evento`. `movimento_volume.tipo` ganha `CANCELAMENTO` (ml > 0, com venda). `vw_caixa_resumo` ganha `recebimentos_eletronicos_cancelados` |
 
 Regra do Step 0: nenhuma coluna mapeada pelo JPA muda de tipo e toda coluna nova é `NULL` ou tem `DEFAULT`,
 para o back-end atual (`ddl-auto=validate`) continuar subindo. O endurecimento (`NOT NULL`, trocar

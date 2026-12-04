@@ -102,6 +102,12 @@ CREATE TABLE tbl_evento (
     CONSTRAINT chk_evento_valores CHECK ((subtotal IS NULL OR subtotal >= 0) AND (total IS NULL OR total >= 0)),
     CONSTRAINT chk_evento_total CHECK (total IS NULL OR subtotal IS NULL OR total = subtotal - desconto_valor),
     CONSTRAINT chk_evento_cancelamento CHECK (status = 'CONCLUIDA' OR cancelado_em IS NOT NULL),
+    -- Venda cancelada exige data, autor e motivo; venda concluída não tem dados de cancelamento (migration 011).
+    CONSTRAINT chk_evento_cancelamento_completo CHECK (
+        (status = 'CONCLUIDA' AND cancelado_em IS NULL AND id_funcionario_cancelamento IS NULL
+             AND motivo_cancelamento IS NULL)
+        OR (status = 'CANCELADA' AND cancelado_em IS NOT NULL AND id_funcionario_cancelamento IS NOT NULL
+             AND CHAR_LENGTH(TRIM(COALESCE(motivo_cancelamento, ''))) > 0)),
     INDEX idx_evento_tipo_status_data (tipo, status, data_hora_evento),
     INDEX idx_evento_data (data_hora_evento),
     INDEX idx_evento_caixa (id_caixa),
@@ -275,6 +281,9 @@ CREATE TABLE movimento_caixa (
     CONSTRAINT fk_movimento_caixa_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
     CONSTRAINT fk_movimento_caixa_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
     CONSTRAINT chk_movimento_caixa_valor CHECK (valor > 0),
+    CONSTRAINT chk_movimento_caixa_motivo CHECK (CHAR_LENGTH(TRIM(motivo)) > 0),
+    -- Devolução em dinheiro sempre ligada a uma venda; sangria e entrada adicional nunca (migration 011).
+    CONSTRAINT chk_movimento_caixa_evento CHECK ((tipo = 'DEVOLUCAO_DINHEIRO') = (id_evento IS NOT NULL)),
     INDEX idx_movimento_caixa_caixa (id_caixa, criado_em)
 );
 
@@ -294,11 +303,11 @@ CREATE TABLE historico_preco_produto (
     INDEX idx_historico_preco_data (alterado_em)
 );
 
--- 19. Movimentação de volume (ml) por garrafa: venda, amostra, perda, ajuste, abertura
+-- 19. Movimentação de volume (ml) por garrafa: venda, amostra, perda, ajuste, abertura, cancelamento de dose
 CREATE TABLE movimento_volume (
     id_movimento_volume INT PRIMARY KEY AUTO_INCREMENT,
     id_unidade_bebida INT NOT NULL,
-    tipo ENUM('ABERTURA','VENDA','AMOSTRA','PERDA','AJUSTE') NOT NULL,
+    tipo ENUM('ABERTURA','VENDA','AMOSTRA','PERDA','AJUSTE','CANCELAMENTO') NOT NULL,
     ml_delta INT NOT NULL,
     ml_anterior INT NOT NULL,
     ml_posterior INT NOT NULL,
@@ -315,6 +324,7 @@ CREATE TABLE movimento_volume (
     CONSTRAINT chk_movimento_volume_sentido CHECK (
         (tipo IN ('VENDA','AMOSTRA','PERDA') AND ml_delta < 0)
         OR (tipo = 'ABERTURA' AND ml_delta = 0)
+        OR (tipo = 'CANCELAMENTO' AND ml_delta > 0 AND id_evento IS NOT NULL)
         OR tipo = 'AJUSTE'),
     INDEX idx_movimento_volume_unidade (id_unidade_bebida, criado_em),
     INDEX idx_movimento_volume_evento (id_evento)
@@ -342,6 +352,7 @@ CREATE TABLE movimento_estoque (
 
 -- 21. Resumo do caixa: mesma fórmula para fechamento, histórico e resumos
 -- esperado = fundo inicial + recebimentos líquidos em dinheiro + entradas adicionais - sangrias - devoluções em dinheiro
+-- recebimentos_eletronicos_cancelados: Pix/cartão de vendas canceladas (informativo; não entra no esperado).
 CREATE OR REPLACE VIEW vw_caixa_resumo AS
 SELECT t.*,
        t.valor_contado - t.valor_esperado_calculado AS diferenca_calculada
@@ -359,12 +370,15 @@ FROM (
            COALESCE(m.devolucoes, 0) AS devolucoes_dinheiro,
            c.fundo_inicial + COALESCE(r.dinheiro, 0) + COALESCE(m.entradas, 0)
                - COALESCE(m.sangrias, 0) - COALESCE(m.devolucoes, 0) AS valor_esperado_calculado,
-           c.valor_contado
+           c.valor_contado,
+           COALESCE(r.eletronico_cancelado, 0) AS recebimentos_eletronicos_cancelados
     FROM caixa c
     LEFT JOIN (
         SELECT e.id_caixa,
                SUM(IF(f.eh_dinheiro = 1, ep.valor_aplicado, 0)) AS dinheiro,
-               SUM(IF(f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0, ep.valor_aplicado, 0)) AS eletronico
+               SUM(IF(f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0, ep.valor_aplicado, 0)) AS eletronico,
+               SUM(IF(f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0 AND e.status = 'CANCELADA',
+                      ep.valor_aplicado, 0)) AS eletronico_cancelado
         FROM tbl_evento e
         JOIN evento_pagamento ep ON ep.id_evento = e.id_evento
         JOIN dmsao_forma_pagamento f ON f.id_forma_pagamento = ep.id_forma_pagamento
