@@ -47,6 +47,8 @@ Script incremental: `migrations/001_create_notification_stock_alert_sent.sql`.
 | `010_produto_custo_imagem_indices.sql` | `tbl_produto.custo_unitario DECIMAL(10,2)` (`valor_compra INT` fica até a entidade migrar), `imagem` 255, índices de `tbl_evento` |
 | `011_caixa_movimentos_e_cancelamento.sql` | `CHECK`s: venda cancelada exige data, autor e motivo; motivo de `movimento_caixa` não vazio; `DEVOLUCAO_DINHEIRO` ⇔ `id_evento`. `movimento_volume.tipo` ganha `CANCELAMENTO` (ml > 0, com venda). `vw_caixa_resumo` ganha `recebimentos_eletronicos_cancelados` |
 | `012_devolucao_parcial.sql` | tabelas `devolucao` (venda, caixa da devolução, forma de reembolso qualquer, motivo, `valor_total`) e `devolucao_item` (`quantidade` > 0, `valor` >= 0, `retorna_estoque` sem padrão); `movimento_caixa.id_devolucao` (FK opcional, só em `DEVOLUCAO_DINHEIRO`); `DEVOLUCAO` em `movimento_estoque.tipo`; `vw_caixa_resumo` ganha `estornos_eletronicos`. Venda continua `CONCLUIDA`. No serviço: quantidade devolvida <= vendida e soma dos itens = `valor_total` |
+| `013_indices_listagem_caixa.sql` | índices `idx_caixa_aberto (aberto_em)` e `idx_caixa_responsavel_aberto (id_funcionario_responsavel, aberto_em)` para a listagem paginada de caixas (filtros status, período, responsável; ordem `aberto_em DESC, id_caixa DESC`) |
+| `014_indices_dashboard.sql` | índice `idx_devolucao_criado (criado_em)` para o dashboard (devoluções por período). Vendas, itens, pagamentos e devoluções por caixa já tinham índice; `tbl_produto` (reposição) fica sem índice de propósito |
 
 Regra do Step 0: nenhuma coluna mapeada pelo JPA muda de tipo e toda coluna nova é `NULL` ou tem `DEFAULT`,
 para o back-end atual (`ddl-auto=validate`) continuar subindo. O endurecimento (`NOT NULL`, trocar

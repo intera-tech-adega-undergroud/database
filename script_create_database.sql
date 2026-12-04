@@ -261,7 +261,10 @@ CREATE TABLE caixa (
     CONSTRAINT chk_caixa_fechamento CHECK (
         status = 'ABERTO' OR (fechado_em IS NOT NULL AND valor_contado IS NOT NULL AND id_funcionario_fechamento IS NOT NULL)),
     INDEX idx_caixa_status (status, aberto_em),
-    INDEX idx_caixa_responsavel (id_funcionario_responsavel, status)
+    INDEX idx_caixa_responsavel (id_funcionario_responsavel, status),
+    -- Listagem paginada (migration 013): sem filtro / só período, e responsável + período.
+    INDEX idx_caixa_aberto (aberto_em),
+    INDEX idx_caixa_responsavel_aberto (id_funcionario_responsavel, aberto_em)
 );
 
 ALTER TABLE tbl_evento
@@ -372,7 +375,8 @@ CREATE TABLE devolucao (
     CONSTRAINT chk_devolucao_valor CHECK (valor_total >= 0),
     CONSTRAINT chk_devolucao_motivo CHECK (CHAR_LENGTH(TRIM(motivo)) > 0),
     INDEX idx_devolucao_evento (id_evento),
-    INDEX idx_devolucao_caixa (id_caixa, criado_em)
+    INDEX idx_devolucao_caixa (id_caixa, criado_em),
+    INDEX idx_devolucao_criado (criado_em)  -- dashboard: devoluções por período (migration 014)
 );
 
 ALTER TABLE movimento_caixa

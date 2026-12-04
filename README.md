@@ -36,6 +36,9 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
 7. A `012` só cria tabelas, uma coluna `NULL`, um valor de enum e uma coluna na view: o back-end atual continua
    funcionando. Duas regras da devolução ficam no serviço (o MySQL não tem `CHECK` entre tabelas): quantidade
    devolvida <= vendida e soma dos itens = `valor_total`. As consultas de conferência estão no cenário da 012.
+8. A `013` só cria dois índices em `caixa` (listagem paginada por status, período de abertura e responsável).
+   Não muda colunas nem dados.
+9. A `014` só cria um índice em `devolucao` (dashboard: devoluções por período). Não muda colunas nem dados.
 
 ## Convenção das migrations
 
