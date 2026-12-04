@@ -12,6 +12,8 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_step0.sql` | Cenários de aceite (pagamento dividido, caixa, preço, ml...). Roda numa transação com `ROLLBACK`; todas as linhas devem mostrar `PASS`. |
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 | `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 014 + cenários de aceite. Ver "Aplicar as migrations 011 a 014 com o script". |
+| `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
 
@@ -39,6 +41,41 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
 8. A `013` só cria dois índices em `caixa` (listagem paginada por status, período de abertura e responsável).
    Não muda colunas nem dados.
 9. A `014` só cria um índice em `devolucao` (dashboard: devoluções por período). Não muda colunas nem dados.
+
+## Aplicar as migrations 011 a 014 com o script (Windows)
+
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011, 012, 013 e
+014, e execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`,
+`devolucao_parcial`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
+
+**Quando rodar:** no banco de **desenvolvimento**, depois de baixar migrations novas, ou para reaplicar e
+conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011 e a
+012 e inserem dados de teste (desfeitos com `ROLLBACK`).
+
+**Como rodar** (PowerShell, na raiz do repositório):
+
+```powershell
+# Política de execução: libera scripts só nesta janela do PowerShell (não muda a configuração da máquina).
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+# Se o arquivo veio de download/zip e o Windows o bloqueou:
+Unblock-File .\scripts\aplicar-migrations.ps1
+
+.\scripts\aplicar-migrations.ps1
+# mysql/mysqldump fora do PATH: informe a pasta bin do MySQL
+.\scripts\aplicar-migrations.ps1 -MysqlBin "C:\Program Files\MySQL\MySQL Server 8.4\bin"
+# outro usuário, ou só aplicar sem os cenários
+.\scripts\aplicar-migrations.ps1 -Usuario dev -SemCenarios
+```
+
+- **Senha:** pedida no terminal; fica só na variável `MYSQL_PWD` durante a execução e é apagada no fim.
+- **Backup:** antes de qualquer alteração o script grava `backup-adega_underground-<data-hora>.sql` na raiz
+  do repositório (com rotinas e triggers). Se o backup falhar, nada é alterado. O arquivo está no
+  `.gitignore`: guarde-o fora do repositório se precisar mantê-lo. Para restaurar:
+  `cmd /c "mysql --default-character-set=utf8mb4 -u root -p adega_underground < backup-adega_underground-<data-hora>.sql"`.
+- **Resultado:** para cada arquivo de cenários aparece `OK` ou `FALHA` (com as linhas `FAIL`). A conferência
+  usa o código de saída do `mysql`, a palavra `PASSARAM` e a ausência de `FAIL`, então não depende da acentuação
+  do terminal. O script termina com código 0 (tudo certo) ou 1 (algum cenário falhou; as migrations já foram
+  aplicadas e o backup continua disponível).
 
 ## Convenção das migrations
 
