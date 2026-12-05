@@ -15,7 +15,9 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_migration_015.sql` | Cenários da 015 (índices de perdas e da garrafa aberta, autor e motivo obrigatórios em perda, amostra e ajuste). Exige a 011 aplicada; **aplica a migration 015 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_016.sql` | Cenários da 016 (recebimento de fiado na `vw_caixa_resumo`). Exige a 012 aplicada; confere que os números atuais da view não mudam, **aplica a migration 016 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_017.sql` | Cenários da 017 (índices do histórico de estoque e do extrato do cliente, autor e motivo em perda/amostra/ajuste de estoque, `CHECK`s do combo). Exige a 012 aplicada; mostra a contagem de violações, **aplica a migration 017 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 017 + cenários de aceite. Ver "Aplicar as migrations 011 a 017 com o script". |
+| `validacao/cenarios_aceite_migration_018.sql` | Cenários da 018 (promoção: vigência, produto e categoria, `CHECK`s da promoção e do item; vendas antigas, `vw_caixa_resumo` e totais iguais). **Aplica a migration 018 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_migration_019.sql` | Cenários da 019 (composição do combo na venda). Exige a 017 aplicada; **aplica a migration 019 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 019 + cenários de aceite. Ver "Aplicar as migrations 011 a 019 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
@@ -62,16 +64,26 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
     `movimento_estoque` exigem `id_funcionario` e `motivo` não vazio; `tbl_combo.quantidade_produto > 0`; combo não
     é componente de si mesmo. Cada `CHECK` só entra se nenhuma linha violar (senão, linha `AVISO`); as consultas de
     conferência estão no cabeçalho da migration. O back-end atual não grava esses tipos nem cadastra combo.
+13. A `018` cria a tabela `promocao` (alvo `PRODUTO` ou `CATEGORIA`, `tipo_beneficio` `PERCENTUAL` ou `VALOR`,
+    vigência `[inicio_vigencia, fim_vigencia)`, `ativo`, criador) e, em `item_evento`, `preco_cheio` (NULL),
+    `desconto_promocao` (desconto da linha em R$, DEFAULT 0) e `id_promocao` (FK opcional), com `CHECK`s de coerência:
+    `subtotal_item = quantidade x preco_unitario` e `desconto_promocao = quantidade x (preco_cheio - preco_unitario)`.
+    Linhas antigas ficam com `preco_cheio` NULL (sem promoção); nenhum dado é reescrito. O `CHECK` do subtotal só
+    entra se nenhuma linha violar; confira antes:
+    `SELECT COUNT(*) FROM item_evento WHERE preco_unitario IS NOT NULL AND subtotal_item IS NOT NULL AND subtotal_item <> quantidade * preco_unitario;`
+    `tbl_evento.subtotal` = soma dos `subtotal_item` (já promocionais) e `total = subtotal - desconto manual`, como hoje.
+14. A `019` cria `evento_combo_item` (composição do combo gravada na venda: componente, quantidade por combo e
+    total; FK composta para `item_evento`). Tabela nova, sem backfill: vendas antigas de combo ficam sem linhas.
 
-## Aplicar as migrations 011 a 017 com o script (Windows)
+## Aplicar as migrations 011 a 019 com o script (Windows)
 
-`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 017, e
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 019, e
 execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`, `devolucao_parcial`,
-`migration_015`, `migration_016`, `migration_017`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
+`migration_015` a `migration_019`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
 
 **Quando rodar:** no banco de **desenvolvimento**, depois de baixar migrations novas, ou para reaplicar e
 conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011, a
-012, a 015, a 016 e a 017 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015 ou a 017 mostrar uma linha
+012 e da 015 à 019 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015, a 017 ou a 018 mostrar uma linha
 `AVISO`, há dados que violam o `CHECK` novo: ele não é criado e o cenário correspondente sai como `FALHA`.
 **Ordem da view:** a 011, a 012 e a 016 recriam a `vw_caixa_resumo`. Os cenários do passo 2 e da devolução parcial
 reaplicam a 011/012 e voltam a view à versão antiga por alguns instantes; o cenário da 016 roda depois e a deixa na
@@ -123,6 +135,8 @@ Unblock-File .\scripts\aplicar-migrations.ps1
 | `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste, cancelamento de dose (perda, amostra e ajuste com autor e motivo obrigatórios) |
 | `movimento_estoque` | razão do estoque em unidades, com saldo anterior e posterior (perda, amostra e ajuste com autor e motivo obrigatórios) |
 | `devolucao`, `devolucao_item` | devolução parcial: venda, caixa, forma de reembolso, motivo e itens (volta ou não ao estoque) |
+| `promocao` | promoção por produto ou categoria, com vigência e tipo de benefício; aplicada no item (`item_evento.preco_cheio`, `desconto_promocao`, `id_promocao`) |
+| `evento_combo_item` | composição do combo gravada na venda (componente, quantidade por combo e total) |
 | `vw_caixa_resumo` (view) | esperado = fundo + vendas em dinheiro + fiado recebido em dinheiro + entradas - sangrias - devoluções (líquidos de troco) |
 
 ## Tabelas dos microsserviços

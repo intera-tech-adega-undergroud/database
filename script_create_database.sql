@@ -122,10 +122,22 @@ CREATE TABLE item_evento (
     quantidade INT NOT NULL,
     preco_unitario DECIMAL(10,2) NULL,
     subtotal_item DECIMAL(10,2) NULL,
+    -- Promoção no item (migration 018). preco_cheio NULL = linha antiga / sem promoção.
+    -- desconto_promocao = desconto da LINHA em R$ = quantidade x (preco_cheio - preco_unitario).
+    preco_cheio DECIMAL(10,2) NULL,
+    desconto_promocao DECIMAL(10,2) NOT NULL DEFAULT 0,
+    id_promocao INT NULL,  -- FK para promocao criada na seção 25
     PRIMARY KEY (id_evento, id_produto),
     CONSTRAINT fk_item_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
     CONSTRAINT fk_item_produto FOREIGN KEY (id_produto) REFERENCES tbl_produto(id_produto),
-    CONSTRAINT chk_item_evento_valores CHECK ((preco_unitario IS NULL OR preco_unitario >= 0) AND (subtotal_item IS NULL OR subtotal_item >= 0))
+    CONSTRAINT chk_item_evento_valores CHECK ((preco_unitario IS NULL OR preco_unitario >= 0) AND (subtotal_item IS NULL OR subtotal_item >= 0)),
+    CONSTRAINT chk_item_evento_subtotal CHECK (
+        preco_unitario IS NULL OR subtotal_item IS NULL OR subtotal_item = quantidade * preco_unitario),
+    CONSTRAINT chk_item_evento_promocao CHECK (
+        (preco_cheio IS NULL AND id_promocao IS NULL AND desconto_promocao = 0)
+        OR (preco_cheio IS NOT NULL AND preco_unitario IS NOT NULL AND preco_cheio >= preco_unitario
+            AND desconto_promocao = quantidade * (preco_cheio - preco_unitario)
+            AND (desconto_promocao = 0 OR id_promocao IS NOT NULL)))
 );
 
 -- 7. Tabela de Combos (Auto-relacionamento ou Composição)
@@ -525,6 +537,57 @@ BEGIN
 END$$
 
 DELIMITER ;
+
+-- 25. Promoções por produto ou categoria, com vigência semiaberta [inicio_vigencia, fim_vigencia) (migration 018).
+-- tipo_beneficio é VARCHAR: tipos novos entram trocando só o CHECK chk_promocao_tipo_beneficio.
+-- PERCENTUAL = % sobre o preço cheio da unidade (<= 100); VALOR = R$ de desconto por unidade.
+CREATE TABLE promocao (
+    id_promocao INT PRIMARY KEY AUTO_INCREMENT,
+    nome VARCHAR(100) NOT NULL,
+    alvo VARCHAR(20) NOT NULL,
+    id_produto INT NULL,
+    id_categoria INT NULL,
+    tipo_beneficio VARCHAR(30) NOT NULL,
+    valor DECIMAL(10,2) NOT NULL,
+    inicio_vigencia DATETIME NOT NULL,
+    fim_vigencia DATETIME NOT NULL,
+    ativo TINYINT(1) NOT NULL DEFAULT 1,
+    id_funcionario_criador INT NOT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_promocao_produto FOREIGN KEY (id_produto) REFERENCES tbl_produto(id_produto),
+    CONSTRAINT fk_promocao_categoria FOREIGN KEY (id_categoria) REFERENCES dmsao_categoria(id_categoria),
+    CONSTRAINT fk_promocao_criador FOREIGN KEY (id_funcionario_criador) REFERENCES tbl_funcionario(id_funcionario),
+    CONSTRAINT chk_promocao_nome CHECK (CHAR_LENGTH(TRIM(nome)) > 0),
+    CONSTRAINT chk_promocao_alvo CHECK (
+        (alvo = 'PRODUTO' AND id_produto IS NOT NULL AND id_categoria IS NULL)
+        OR (alvo = 'CATEGORIA' AND id_categoria IS NOT NULL AND id_produto IS NULL)),
+    CONSTRAINT chk_promocao_tipo_beneficio CHECK (tipo_beneficio IN ('PERCENTUAL', 'VALOR')),
+    CONSTRAINT chk_promocao_valor CHECK (valor > 0 AND (tipo_beneficio <> 'PERCENTUAL' OR valor <= 100)),
+    CONSTRAINT chk_promocao_vigencia CHECK (fim_vigencia > inicio_vigencia),
+    CONSTRAINT chk_promocao_ativo CHECK (ativo IN (0, 1)),
+    INDEX idx_promocao_vigencia (ativo, inicio_vigencia, fim_vigencia)
+);
+
+ALTER TABLE item_evento
+    ADD CONSTRAINT fk_item_evento_promocao FOREIGN KEY (id_promocao) REFERENCES promocao(id_promocao);
+
+-- 26. Composição do combo gravada na venda (migration 019): fotografia da tbl_combo no momento da venda.
+-- quantidade_total = quantidade_por_combo x item_evento.quantidade (regra do serviço). Sem backfill.
+CREATE TABLE evento_combo_item (
+    id_evento INT NOT NULL,
+    id_combo INT NOT NULL,
+    id_componente INT NOT NULL,
+    quantidade_por_combo INT NOT NULL,
+    quantidade_total INT NOT NULL,
+    PRIMARY KEY (id_evento, id_combo, id_componente),
+    CONSTRAINT fk_evento_combo_item_item FOREIGN KEY (id_evento, id_combo)
+        REFERENCES item_evento(id_evento, id_produto),
+    CONSTRAINT fk_evento_combo_item_componente FOREIGN KEY (id_componente) REFERENCES tbl_produto(id_produto),
+    CONSTRAINT chk_evento_combo_item_quantidade CHECK (
+        quantidade_por_combo > 0 AND quantidade_total > 0 AND MOD(quantidade_total, quantidade_por_combo) = 0),
+    CONSTRAINT chk_evento_combo_item_sem_auto_referencia CHECK (id_combo <> id_componente),
+    INDEX idx_evento_combo_item_componente (id_componente)
+);
 
 
 -- INSERSTS

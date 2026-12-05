@@ -1,5 +1,5 @@
 # scripts/aplicar-migrations.ps1
-# Faz backup do banco adega_underground, aplica as migrations 011 a 017 (nessa ordem) e roda os
+# Faz backup do banco adega_underground, aplica as migrations 011 a 019 (nessa ordem) e roda os
 # cenarios de aceite de validacao/ que existirem. Execute na RAIZ do repositorio `database`:
 #   .\scripts\aplicar-migrations.ps1
 # (o script tambem funciona chamado de outra pasta: ele entra na raiz do repositorio sozinho).
@@ -8,7 +8,7 @@
 #   .\scripts\aplicar-migrations.ps1 -MysqlBin "C:\Program Files\MySQL\MySQL Server 8.4\bin"
 # Para so aplicar (sem os cenarios): .\scripts\aplicar-migrations.ps1 -SemCenarios
 # ATENCAO: os cenarios rodam os testes dentro de transacao com ROLLBACK, mas aplicam de novo as migrations
-# 011, 012, 015, 016 e 017 (idempotentes). Rode em banco de desenvolvimento.
+# 011, 012 e 015 a 019 (idempotentes). Rode em banco de desenvolvimento.
 # Codigo de saida: 0 = tudo certo; 1 = algum cenario falhou (as migrations ja foram aplicadas).
 
 param(
@@ -59,7 +59,9 @@ try {
         "migrations\014_indices_dashboard.sql",
         "migrations\015_perdas_indices_e_motivo_volume.sql",
         "migrations\016_recebimento_fiado_no_caixa.sql",
-        "migrations\017_endurecimento_estoque_combo_indices.sql")) {
+        "migrations\017_endurecimento_estoque_combo_indices.sql",
+        "migrations\018_promocao.sql",
+        "migrations\019_composicao_combo_na_venda.sql")) {
         if (-not (Test-Path $m)) { throw "Migration $m nao encontrada." }
         Write-Host "== Aplicando $m" -ForegroundColor Cyan
         cmd /c "mysql --default-character-set=utf8mb4 -u $Usuario < $m"
@@ -67,14 +69,16 @@ try {
     }
 
     if (-not $SemCenarios) {
-        # Ordem importa: o passo 2 aplica a 011; a devolucao parcial e a 015 exigem a 011; 016 e 017 exigem a 012.
+        # Ordem importa: o passo 2 aplica a 011; a devolucao parcial e a 015 exigem a 011; 016 e 017 exigem a 012; 019 exige a 017.
         foreach ($c in @(
             "validacao\cenarios_aceite_step0.sql",
             "validacao\cenarios_aceite_caixa_passo2.sql",
             "validacao\cenarios_aceite_devolucao_parcial.sql",
             "validacao\cenarios_aceite_migration_015.sql",
             "validacao\cenarios_aceite_migration_016.sql",
-            "validacao\cenarios_aceite_migration_017.sql")) {
+            "validacao\cenarios_aceite_migration_017.sql",
+            "validacao\cenarios_aceite_migration_018.sql",
+            "validacao\cenarios_aceite_migration_019.sql")) {
             if (-not (Test-Path $c)) {
                 Write-Host "== Cenarios: $c nao existe; pulando" -ForegroundColor Yellow
                 continue
