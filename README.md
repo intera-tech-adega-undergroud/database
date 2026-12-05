@@ -13,7 +13,7 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 | `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_015.sql` | Cenários da 015 (índices de perdas e da garrafa aberta, autor e motivo obrigatórios em perda, amostra e ajuste). Exige a 011 aplicada; **aplica a migration 015 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 014 + cenários de aceite. Ver "Aplicar as migrations 011 a 014 com o script". |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 015 + cenários de aceite. Ver "Aplicar as migrations 011 a 015 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
@@ -47,18 +47,18 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
     `CHECK`: `PERDA`, `AMOSTRA` e `AJUSTE` em `movimento_volume` exigem `id_funcionario` e `motivo` não vazio.
     Se alguma linha atual violar a regra, o `CHECK` não é criado e aparece uma linha `AVISO`. Antes, confira:
     `SELECT COUNT(*) FROM movimento_volume WHERE tipo IN ('PERDA','AMOSTRA','AJUSTE') AND (id_funcionario IS NULL OR motivo IS NULL OR CHAR_LENGTH(TRIM(motivo)) = 0);`
-    O back-end atual não grava `movimento_volume`, então continua funcionando. A 015 ainda **não** está no
-    `scripts/aplicar-migrations.ps1`: aplique com `mysql --default-character-set=utf8mb4 -u root -p < migrations/015_perdas_indices_e_motivo_volume.sql`.
+    O back-end atual não grava `movimento_volume`, então continua funcionando.
 
-## Aplicar as migrations 011 a 014 com o script (Windows)
+## Aplicar as migrations 011 a 015 com o script (Windows)
 
-`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011, 012, 013 e
-014, e execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`,
-`devolucao_parcial`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011, 012, 013,
+014 e 015, e execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`,
+`devolucao_parcial`, `migration_015`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
 
 **Quando rodar:** no banco de **desenvolvimento**, depois de baixar migrations novas, ou para reaplicar e
-conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011 e a
-012 e inserem dados de teste (desfeitos com `ROLLBACK`).
+conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011, a
+012 e a 015 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015 mostrar uma linha `AVISO`, há
+perda, amostra ou ajuste sem autor ou motivo no banco: o `CHECK` não é criado e o cenário da 015 sai como `FALHA`.
 
 **Como rodar** (PowerShell, na raiz do repositório):
 
