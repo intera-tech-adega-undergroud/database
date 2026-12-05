@@ -111,7 +111,8 @@ CREATE TABLE tbl_evento (
     INDEX idx_evento_tipo_status_data (tipo, status, data_hora_evento),
     INDEX idx_evento_data (data_hora_evento),
     INDEX idx_evento_caixa (id_caixa),
-    INDEX idx_evento_funcionario_data (tbl_funcionario_id_funcionario, data_hora_evento)
+    INDEX idx_evento_funcionario_data (tbl_funcionario_id_funcionario, data_hora_evento),
+    INDEX idx_evento_cliente_data (tbl_cliente_id_cliente, data_hora_evento)  -- extrato do cliente: fiado e recebimentos (migration 017)
 );
 
 -- 6. Tabela de Itens do Evento (Relacionamento N:M entre Evento e Produto)
@@ -134,7 +135,10 @@ CREATE TABLE tbl_combo (
     quantidade_produto INT NOT NULL,
     PRIMARY KEY (tbl_produto_id_combo, tbl_produto_id_produto),
     CONSTRAINT fk_combo_principal FOREIGN KEY (tbl_produto_id_combo) REFERENCES tbl_produto(id_produto),
-    CONSTRAINT fk_combo_item FOREIGN KEY (tbl_produto_id_produto) REFERENCES tbl_produto(id_produto)
+    CONSTRAINT fk_combo_item FOREIGN KEY (tbl_produto_id_produto) REFERENCES tbl_produto(id_produto),
+    -- Quantidade positiva e combo nunca componente de si mesmo (migration 017).
+    CONSTRAINT chk_combo_quantidade CHECK (quantidade_produto > 0),
+    CONSTRAINT chk_combo_sem_auto_referencia CHECK (tbl_produto_id_combo <> tbl_produto_id_produto)
 );
 
 -- 8. Tabela de Unidade de Bebida (Controle de Fracionados)
@@ -358,9 +362,15 @@ CREATE TABLE movimento_estoque (
     CONSTRAINT fk_movimento_estoque_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
     CONSTRAINT fk_movimento_estoque_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
     CONSTRAINT chk_movimento_estoque_saldo CHECK (saldo_posterior = saldo_anterior + quantidade_delta),
+    -- PERDA, AMOSTRA e AJUSTE exigem autor e motivo não vazio (migration 017)
+    CONSTRAINT chk_movimento_estoque_responsavel CHECK (
+        tipo NOT IN ('PERDA','AMOSTRA','AJUSTE')
+        OR (id_funcionario IS NOT NULL AND motivo IS NOT NULL AND CHAR_LENGTH(TRIM(motivo)) > 0)),
     INDEX idx_movimento_estoque_produto (id_produto, criado_em),
     INDEX idx_movimento_estoque_evento (id_evento),
-    INDEX idx_movimento_estoque_tipo_criado (tipo, criado_em)  -- perdas/amostras/ajustes por período (migration 015)
+    INDEX idx_movimento_estoque_tipo_criado (tipo, criado_em),  -- perdas/amostras/ajustes por período (migration 015)
+    INDEX idx_movimento_estoque_criado (criado_em),  -- histórico só por período (migration 017)
+    INDEX idx_movimento_estoque_funcionario_criado (id_funcionario, criado_em)  -- por responsável e período (migration 017)
 );
 
 -- 21. Devolução parcial de venda (cabeçalho). A venda continua CONCLUIDA; o cancelamento total usa tbl_evento.
@@ -407,12 +417,32 @@ CREATE TABLE devolucao_item (
 );
 
 -- 23. Resumo do caixa: mesma fórmula para fechamento, histórico e resumos
--- esperado = fundo inicial + recebimentos líquidos em dinheiro + entradas adicionais - sangrias - devoluções em dinheiro
+-- esperado = fundo inicial + recebimentos de vendas em dinheiro + recebimentos de fiado em dinheiro
+--            + entradas adicionais - sangrias - devoluções em dinheiro (valores líquidos de troco)
+-- recebimentos_dinheiro / recebimentos_eletronicos / recebimentos_eletronicos_cancelados: só tipo VENDA (migration 016).
 -- recebimentos_eletronicos_cancelados: Pix/cartão de vendas canceladas (informativo; não entra no esperado).
 -- estornos_eletronicos: devoluções reembolsadas fora do dinheiro e do fiado, no caixa da devolução (informativo).
+-- recebimentos_fiado_dinheiro / recebimentos_fiado_eletronicos: pagamentos de fiado (tipo RECEBIMENTO não
+--   cancelado) em dinheiro (entra no esperado) e em forma eletrônica (informativo) (migration 016).
 CREATE OR REPLACE VIEW vw_caixa_resumo AS
-SELECT t.*,
-       t.valor_contado - t.valor_esperado_calculado AS diferenca_calculada
+SELECT t.id_caixa,
+       t.id_funcionario_responsavel,
+       t.status,
+       t.aberto_em,
+       t.fechado_em,
+       t.fundo_inicial,
+       t.recebimentos_dinheiro,
+       t.recebimentos_eletronicos,
+       t.entradas_adicionais,
+       t.sangrias,
+       t.devolucoes_dinheiro,
+       t.valor_esperado_calculado,
+       t.valor_contado,
+       t.recebimentos_eletronicos_cancelados,
+       t.estornos_eletronicos,
+       t.valor_contado - t.valor_esperado_calculado AS diferenca_calculada,
+       t.recebimentos_fiado_dinheiro,
+       t.recebimentos_fiado_eletronicos
 FROM (
     SELECT c.id_caixa,
            c.id_funcionario_responsavel,
@@ -425,18 +455,26 @@ FROM (
            COALESCE(m.entradas, 0)   AS entradas_adicionais,
            COALESCE(m.sangrias, 0)   AS sangrias,
            COALESCE(m.devolucoes, 0) AS devolucoes_dinheiro,
-           c.fundo_inicial + COALESCE(r.dinheiro, 0) + COALESCE(m.entradas, 0)
+           c.fundo_inicial + COALESCE(r.dinheiro, 0) + COALESCE(r.fiado_dinheiro, 0) + COALESCE(m.entradas, 0)
                - COALESCE(m.sangrias, 0) - COALESCE(m.devolucoes, 0) AS valor_esperado_calculado,
            c.valor_contado,
            COALESCE(r.eletronico_cancelado, 0) AS recebimentos_eletronicos_cancelados,
-           COALESCE(d.estornos_eletronicos, 0) AS estornos_eletronicos
+           COALESCE(d.estornos_eletronicos, 0) AS estornos_eletronicos,
+           COALESCE(r.fiado_dinheiro, 0)       AS recebimentos_fiado_dinheiro,
+           COALESCE(r.fiado_eletronico, 0)     AS recebimentos_fiado_eletronicos
     FROM caixa c
     LEFT JOIN (
         SELECT e.id_caixa,
-               SUM(IF(f.eh_dinheiro = 1, ep.valor_aplicado, 0)) AS dinheiro,
-               SUM(IF(f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0, ep.valor_aplicado, 0)) AS eletronico,
-               SUM(IF(f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0 AND e.status = 'CANCELADA',
-                      ep.valor_aplicado, 0)) AS eletronico_cancelado
+               SUM(IF(e.tipo = 'VENDA' AND f.eh_dinheiro = 1, ep.valor_aplicado, 0)) AS dinheiro,
+               SUM(IF(e.tipo = 'VENDA' AND f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0,
+                      ep.valor_aplicado, 0)) AS eletronico,
+               SUM(IF(e.tipo = 'VENDA' AND f.eh_dinheiro = 0 AND f.gera_saldo_devedor = 0 AND e.status = 'CANCELADA',
+                      ep.valor_aplicado, 0)) AS eletronico_cancelado,
+               SUM(IF(e.tipo = 'RECEBIMENTO' AND e.status <> 'CANCELADA' AND f.eh_dinheiro = 1,
+                      ep.valor_aplicado, 0)) AS fiado_dinheiro,
+               SUM(IF(e.tipo = 'RECEBIMENTO' AND e.status <> 'CANCELADA' AND f.eh_dinheiro = 0
+                          AND f.gera_saldo_devedor = 0,
+                      ep.valor_aplicado, 0)) AS fiado_eletronico
         FROM tbl_evento e
         JOIN evento_pagamento ep ON ep.id_evento = e.id_evento
         JOIN dmsao_forma_pagamento f ON f.id_forma_pagamento = ep.id_forma_pagamento

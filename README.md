@@ -13,7 +13,9 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 | `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_015.sql` | Cenários da 015 (índices de perdas e da garrafa aberta, autor e motivo obrigatórios em perda, amostra e ajuste). Exige a 011 aplicada; **aplica a migration 015 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 015 + cenários de aceite. Ver "Aplicar as migrations 011 a 015 com o script". |
+| `validacao/cenarios_aceite_migration_016.sql` | Cenários da 016 (recebimento de fiado na `vw_caixa_resumo`). Exige a 012 aplicada; confere que os números atuais da view não mudam, **aplica a migration 016 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_migration_017.sql` | Cenários da 017 (índices do histórico de estoque e do extrato do cliente, autor e motivo em perda/amostra/ajuste de estoque, `CHECK`s do combo). Exige a 012 aplicada; mostra a contagem de violações, **aplica a migration 017 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 017 + cenários de aceite. Ver "Aplicar as migrations 011 a 017 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
@@ -48,17 +50,32 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
     Se alguma linha atual violar a regra, o `CHECK` não é criado e aparece uma linha `AVISO`. Antes, confira:
     `SELECT COUNT(*) FROM movimento_volume WHERE tipo IN ('PERDA','AMOSTRA','AJUSTE') AND (id_funcionario IS NULL OR motivo IS NULL OR CHAR_LENGTH(TRIM(motivo)) = 0);`
     O back-end atual não grava `movimento_volume`, então continua funcionando.
+11. A `016` recria a `vw_caixa_resumo` para o pagamento de fiado (evento `tbl_evento` tipo `RECEBIMENTO` com
+    `evento_pagamento`): `recebimentos_dinheiro`, `recebimentos_eletronicos` e `recebimentos_eletronicos_cancelados`
+    passam a contar só `VENDA`; colunas novas no fim `recebimentos_fiado_dinheiro` (entra no esperado) e
+    `recebimentos_fiado_eletronicos` (informativa), ambas sem recebimentos cancelados. As demais colunas mantêm
+    nome e posição. Sem evento que não seja `VENDA` com caixa e pagamento, nenhum número muda; confira antes:
+    `SELECT COUNT(*) FROM tbl_evento e JOIN evento_pagamento ep ON ep.id_evento = e.id_evento WHERE e.id_caixa IS NOT NULL AND e.tipo <> 'VENDA';`
+    Estorno de recebimento = marcar o evento `CANCELADA` (sai do esperado sozinho); não lançar `DEVOLUCAO_DINHEIRO`.
+12. A `017` cria índices `movimento_estoque (criado_em)`, `movimento_estoque (id_funcionario, criado_em)` e
+    `tbl_evento (tbl_cliente_id_cliente, data_hora_evento)`, e `CHECK`s: `PERDA`, `AMOSTRA` e `AJUSTE` em
+    `movimento_estoque` exigem `id_funcionario` e `motivo` não vazio; `tbl_combo.quantidade_produto > 0`; combo não
+    é componente de si mesmo. Cada `CHECK` só entra se nenhuma linha violar (senão, linha `AVISO`); as consultas de
+    conferência estão no cabeçalho da migration. O back-end atual não grava esses tipos nem cadastra combo.
 
-## Aplicar as migrations 011 a 015 com o script (Windows)
+## Aplicar as migrations 011 a 017 com o script (Windows)
 
-`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011, 012, 013,
-014 e 015, e execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`,
-`devolucao_parcial`, `migration_015`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 017, e
+execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`, `devolucao_parcial`,
+`migration_015`, `migration_016`, `migration_017`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
 
 **Quando rodar:** no banco de **desenvolvimento**, depois de baixar migrations novas, ou para reaplicar e
 conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011, a
-012 e a 015 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015 mostrar uma linha `AVISO`, há
-perda, amostra ou ajuste sem autor ou motivo no banco: o `CHECK` não é criado e o cenário da 015 sai como `FALHA`.
+012, a 015, a 016 e a 017 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015 ou a 017 mostrar uma linha
+`AVISO`, há dados que violam o `CHECK` novo: ele não é criado e o cenário correspondente sai como `FALHA`.
+**Ordem da view:** a 011, a 012 e a 016 recriam a `vw_caixa_resumo`. Os cenários do passo 2 e da devolução parcial
+reaplicam a 011/012 e voltam a view à versão antiga por alguns instantes; o cenário da 016 roda depois e a deixa na
+versão final. Se rodar um cenário antigo sozinho, execute a `016` de novo em seguida.
 
 **Como rodar** (PowerShell, na raiz do repositório):
 
@@ -104,9 +121,9 @@ Unblock-File .\scripts\aplicar-migrations.ps1
 | `caixa`, `movimento_caixa` | abertura/fechamento e movimentações (entrada adicional, sangria, devolução) |
 | `historico_preco_produto` | preço anterior e novo, usuário, data e origem (trigger da `008`) |
 | `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste, cancelamento de dose (perda, amostra e ajuste com autor e motivo obrigatórios) |
-| `movimento_estoque` | razão do estoque em unidades, com saldo anterior e posterior |
+| `movimento_estoque` | razão do estoque em unidades, com saldo anterior e posterior (perda, amostra e ajuste com autor e motivo obrigatórios) |
 | `devolucao`, `devolucao_item` | devolução parcial: venda, caixa, forma de reembolso, motivo e itens (volta ou não ao estoque) |
-| `vw_caixa_resumo` (view) | esperado = fundo + dinheiro líquido + entradas - sangrias - devoluções |
+| `vw_caixa_resumo` (view) | esperado = fundo + vendas em dinheiro + fiado recebido em dinheiro + entradas - sangrias - devoluções (líquidos de troco) |
 
 ## Tabelas dos microsserviços
 
