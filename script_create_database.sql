@@ -151,7 +151,8 @@ CREATE TABLE tbl_unidade_bebida (
     CONSTRAINT chk_unidade_volume CHECK (
         (ml_inicial IS NULL OR ml_inicial > 0) AND (ml_atual IS NULL OR ml_atual >= 0)
         AND (ml_inicial IS NULL OR ml_atual IS NULL OR ml_atual <= ml_inicial)),
-    CONSTRAINT chk_unidade_esgotada CHECK (status <> 'ESGOTADA' OR ml_atual = 0)
+    CONSTRAINT chk_unidade_esgotada CHECK (status <> 'ESGOTADA' OR ml_atual = 0),
+    INDEX idx_unidade_produto_status (id_produto, status)  -- garrafa ABERTO por produto com FOR UPDATE (migration 015)
 );
 
 -- 9. Tabela de Logs
@@ -332,8 +333,13 @@ CREATE TABLE movimento_volume (
         OR (tipo = 'ABERTURA' AND ml_delta = 0)
         OR (tipo = 'CANCELAMENTO' AND ml_delta > 0 AND id_evento IS NOT NULL)
         OR tipo = 'AJUSTE'),
+    -- PERDA, AMOSTRA e AJUSTE exigem autor e motivo não vazio (migration 015)
+    CONSTRAINT chk_movimento_volume_responsavel CHECK (
+        tipo NOT IN ('PERDA','AMOSTRA','AJUSTE')
+        OR (id_funcionario IS NOT NULL AND motivo IS NOT NULL AND CHAR_LENGTH(TRIM(motivo)) > 0)),
     INDEX idx_movimento_volume_unidade (id_unidade_bebida, criado_em),
-    INDEX idx_movimento_volume_evento (id_evento)
+    INDEX idx_movimento_volume_evento (id_evento),
+    INDEX idx_movimento_volume_tipo_criado (tipo, criado_em)  -- perdas/amostras/ajustes por período (migration 015)
 );
 
 -- 20. Movimentação de estoque em unidades (razão do estoque; saldo pode ser negativo)
@@ -353,7 +359,8 @@ CREATE TABLE movimento_estoque (
     CONSTRAINT fk_movimento_estoque_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
     CONSTRAINT chk_movimento_estoque_saldo CHECK (saldo_posterior = saldo_anterior + quantidade_delta),
     INDEX idx_movimento_estoque_produto (id_produto, criado_em),
-    INDEX idx_movimento_estoque_evento (id_evento)
+    INDEX idx_movimento_estoque_evento (id_evento),
+    INDEX idx_movimento_estoque_tipo_criado (tipo, criado_em)  -- perdas/amostras/ajustes por período (migration 015)
 );
 
 -- 21. Devolução parcial de venda (cabeçalho). A venda continua CONCLUIDA; o cancelamento total usa tbl_evento.

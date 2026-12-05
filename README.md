@@ -12,6 +12,7 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_step0.sql` | Cenários de aceite (pagamento dividido, caixa, preço, ml...). Roda numa transação com `ROLLBACK`; todas as linhas devem mostrar `PASS`. |
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 | `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_migration_015.sql` | Cenários da 015 (índices de perdas e da garrafa aberta, autor e motivo obrigatórios em perda, amostra e ajuste). Exige a 011 aplicada; **aplica a migration 015 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 014 + cenários de aceite. Ver "Aplicar as migrations 011 a 014 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
@@ -41,6 +42,13 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
 8. A `013` só cria dois índices em `caixa` (listagem paginada por status, período de abertura e responsável).
    Não muda colunas nem dados.
 9. A `014` só cria um índice em `devolucao` (dashboard: devoluções por período). Não muda colunas nem dados.
+10. A `015` cria índices `(tipo, criado_em)` em `movimento_volume` e `movimento_estoque` (perdas, amostras e
+    ajustes por período) e `(id_produto, status)` em `tbl_unidade_bebida` (garrafa aberta por produto), e um
+    `CHECK`: `PERDA`, `AMOSTRA` e `AJUSTE` em `movimento_volume` exigem `id_funcionario` e `motivo` não vazio.
+    Se alguma linha atual violar a regra, o `CHECK` não é criado e aparece uma linha `AVISO`. Antes, confira:
+    `SELECT COUNT(*) FROM movimento_volume WHERE tipo IN ('PERDA','AMOSTRA','AJUSTE') AND (id_funcionario IS NULL OR motivo IS NULL OR CHAR_LENGTH(TRIM(motivo)) = 0);`
+    O back-end atual não grava `movimento_volume`, então continua funcionando. A 015 ainda **não** está no
+    `scripts/aplicar-migrations.ps1`: aplique com `mysql --default-character-set=utf8mb4 -u root -p < migrations/015_perdas_indices_e_motivo_volume.sql`.
 
 ## Aplicar as migrations 011 a 014 com o script (Windows)
 
@@ -95,7 +103,7 @@ Unblock-File .\scripts\aplicar-migrations.ps1
 | `evento_pagamento` | N pagamentos por evento: valor recebido, valor aplicado e troco |
 | `caixa`, `movimento_caixa` | abertura/fechamento e movimentações (entrada adicional, sangria, devolução) |
 | `historico_preco_produto` | preço anterior e novo, usuário, data e origem (trigger da `008`) |
-| `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste, cancelamento de dose |
+| `movimento_volume` | ml por garrafa: abertura, venda, amostra, perda, ajuste, cancelamento de dose (perda, amostra e ajuste com autor e motivo obrigatórios) |
 | `movimento_estoque` | razão do estoque em unidades, com saldo anterior e posterior |
 | `devolucao`, `devolucao_item` | devolução parcial: venda, caixa, forma de reembolso, motivo e itens (volta ou não ao estoque) |
 | `vw_caixa_resumo` (view) | esperado = fundo + dinheiro líquido + entradas - sangrias - devoluções |
