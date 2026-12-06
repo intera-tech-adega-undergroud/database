@@ -127,6 +127,8 @@ CREATE TABLE item_evento (
     preco_cheio DECIMAL(10,2) NULL,
     desconto_promocao DECIMAL(10,2) NOT NULL DEFAULT 0,
     id_promocao INT NULL,  -- FK para promocao criada na seção 25
+    -- Snapshot do custo unitário vigente na venda (migration 020). NULL = sem custo confiável; sem backfill.
+    custo_unitario DECIMAL(10,2) NULL,
     PRIMARY KEY (id_evento, id_produto),
     CONSTRAINT fk_item_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
     CONSTRAINT fk_item_produto FOREIGN KEY (id_produto) REFERENCES tbl_produto(id_produto),
