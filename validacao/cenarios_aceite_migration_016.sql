@@ -10,12 +10,22 @@
 -- Execute a partir da RAIZ do repositório database (o SOURCE abaixo usa caminho relativo):
 --   mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_migration_016.sql"
 -- Todas as linhas finais devem mostrar PASS. Usa funcionários 1 e 2 e cliente 2 dos dados de exemplo.
+--
+-- BASE COM USO: antes de aplicar a 016, o arquivo conta (na base inteira, sem corte por id) os eventos que não são
+-- VENDA com caixa e pagamento (ex.: RECEBIMENTO de fiado lançado pelo sistema). Na view antiga (011/012) esses
+-- pagamentos entram em recebimentos_dinheiro/recebimentos_eletronicos; a 016 os tira de lá DE PROPÓSITO. Por isso,
+-- se a contagem for > 0, os dois cenários "Dados: nenhum evento não VENDA..." e "Dados atuais: colunas antigas da
+-- view idênticas..." saem como "PASS (N/A: base já tem RECEBIMENTO em caixa; validado em base limpa)".
+-- Não dá para usar "a 016 já está aplicada" como atalho: no scripts/aplicar-migrations.ps1 os cenários do passo 2 e
+-- da devolução parcial reaplicam a 011 e a 012, que recriam a view sem as colunas da 016, antes deste arquivo rodar.
+-- Em base sem esses eventos (seed limpo), os dois cenários valem normalmente. Pré-requisito da 012, idempotência,
+-- schema da view e toda a PARTE 2 valem SEMPRE.
 USE adega_underground;
 SET NAMES utf8mb4;
 SET SESSION group_concat_max_len = 1000000;
 
 DROP TEMPORARY TABLE IF EXISTS adega_t_resultado;
-CREATE TEMPORARY TABLE adega_t_resultado (cenario VARCHAR(120), resultado VARCHAR(60)) ENGINE=MEMORY;
+CREATE TEMPORARY TABLE adega_t_resultado (cenario VARCHAR(120), resultado VARCHAR(120)) ENGINE=MEMORY;
 
 DELIMITER $$
 DROP PROCEDURE IF EXISTS adega_t_igual$$
@@ -24,9 +34,21 @@ BEGIN
     INSERT INTO adega_t_resultado VALUES (p_nome, IF(p_esperado <=> p_obtido, 'PASS', CONCAT('FAIL (obtido=', IFNULL(p_obtido,'NULL'), ')')));
 END$$
 
--- Impressão digital das colunas que já existiam antes da 016 (todas as linhas da view, em ordem de caixa).
+-- Igual a adega_t_igual, mas só quando p_aplica = 1; senão registra PASS com o motivo de "não se aplica".
+DROP PROCEDURE IF EXISTS adega_t_igual_ou_na$$
+CREATE PROCEDURE adega_t_igual_ou_na(IN p_nome VARCHAR(120), IN p_aplica INT, IN p_esperado DECIMAL(12,2), IN p_obtido DECIMAL(12,2))
+BEGIN
+    IF p_aplica = 1 THEN
+        CALL adega_t_igual(p_nome, p_esperado, p_obtido);
+    ELSE
+        INSERT INTO adega_t_resultado VALUES (p_nome, 'PASS (N/A: base já tem RECEBIMENTO em caixa; validado em base limpa)');
+    END IF;
+END$$
+
+-- Impressão digital das colunas que já existiam antes da 016 (linhas da view dos caixas que já existiam no início
+-- deste arquivo, id_caixa <= p_corte_caixa, em ordem de caixa).
 DROP PROCEDURE IF EXISTS adega_t_checksum_view$$
-CREATE PROCEDURE adega_t_checksum_view(OUT p_md5 CHAR(32))
+CREATE PROCEDURE adega_t_checksum_view(IN p_corte_caixa INT, OUT p_md5 CHAR(32))
 BEGIN
     SELECT MD5(IFNULL(GROUP_CONCAT(CONCAT_WS('|', id_caixa, id_funcionario_responsavel, status,
                    IFNULL(aberto_em, 'N'), IFNULL(fechado_em, 'N'), fundo_inicial,
@@ -35,7 +57,8 @@ BEGIN
                    recebimentos_eletronicos_cancelados, estornos_eletronicos, IFNULL(diferenca_calculada, 'N'))
                    ORDER BY id_caixa SEPARATOR '#'), ''))
     INTO p_md5
-    FROM vw_caixa_resumo;
+    FROM vw_caixa_resumo
+    WHERE id_caixa <= p_corte_caixa;
 END$$
 DELIMITER ;
 
@@ -43,18 +66,19 @@ CALL adega_t_igual('Pré-requisito: migration 012 aplicada (view tem estornos_el
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'vw_caixa_resumo' AND COLUMN_NAME = 'estornos_eletronicos'));
 
--- Contagem ANTES da 016: eventos que não são VENDA, com caixa e pagamento. Com 0, a 016 não muda nenhum número.
--- Se a 016 já estava aplicada (nova execução deste arquivo), a contagem não importa mais: o cenário passa.
-SELECT COUNT(*) INTO @adega_t_016_ja_aplicada FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'vw_caixa_resumo' AND COLUMN_NAME = 'recebimentos_fiado_dinheiro';
+-- Contagem ANTES da 016, na base inteira (sem corte por id): eventos que não são VENDA, com caixa e pagamento.
+-- Com 0 (seed limpo), a 016 não muda nenhum número das colunas antigas e os dois cenários "Dados" valem.
+-- Com > 0 (base com uso), a 016 muda esses números de propósito: os dois cenários "Dados" ficam N/A (ver cabeçalho).
 SELECT COUNT(*) INTO @adega_t_nao_venda FROM tbl_evento e JOIN evento_pagamento ep ON ep.id_evento = e.id_evento
 WHERE e.id_caixa IS NOT NULL AND e.tipo <> 'VENDA';
+SET @adega_t_dados_aplica = IF(@adega_t_nao_venda = 0, 1, 0);
 SELECT CONCAT('Contagem antes da 016: ', @adega_t_nao_venda, ' pagamento(s) de evento não VENDA com caixa',
-              IF(@adega_t_016_ja_aplicada > 0, ' (016 já estava aplicada)', '')) AS contagem;
-CALL adega_t_igual('Dados: nenhum evento não VENDA com caixa e pagamento antes da 016', 0,
-    IF(@adega_t_016_ja_aplicada > 0, 0, @adega_t_nao_venda));
+              IF(@adega_t_dados_aplica = 1, '', ' (base com uso: cenários "Dados" não se aplicam)')) AS contagem;
+CALL adega_t_igual_ou_na('Dados: nenhum evento não VENDA com caixa e pagamento antes da 016',
+    @adega_t_dados_aplica, 0, @adega_t_nao_venda);
 
-CALL adega_t_checksum_view(@adega_t_antes);
+SELECT IFNULL(MAX(id_caixa), 0) INTO @adega_t_corte_caixa FROM caixa;
+CALL adega_t_checksum_view(@adega_t_corte_caixa, @adega_t_antes);
 
 DROP TEMPORARY TABLE IF EXISTS adega_t_assinatura;
 CREATE TEMPORARY TABLE adega_t_assinatura (execucao INT, assinatura CHAR(32)) ENGINE=MEMORY;
@@ -86,9 +110,9 @@ DEALLOCATE PREPARE adega_t_assinar;
 CALL adega_t_igual('Idempotência: 2ª execução da 016 não altera a view', 1,
     (SELECT COUNT(DISTINCT assinatura) FROM adega_t_assinatura));
 
-CALL adega_t_checksum_view(@adega_t_depois);
-CALL adega_t_igual('Dados atuais: colunas antigas da view idênticas antes e depois da 016', 1,
-    @adega_t_antes = @adega_t_depois);
+CALL adega_t_checksum_view(@adega_t_corte_caixa, @adega_t_depois);
+CALL adega_t_igual_ou_na('Dados atuais: colunas antigas da view idênticas antes e depois da 016',
+    @adega_t_dados_aplica, 1, @adega_t_antes = @adega_t_depois);
 
 CALL adega_t_igual('Schema: colunas da view com nomes e posições esperados (antigas + 2 novas no fim)', 1,
     (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) =
@@ -226,10 +250,11 @@ CALL adega_t_igual('Isolamento: caixa sem eventos tem esperado = fundo (0) e fia
 ROLLBACK;
 
 SELECT cenario, resultado FROM adega_t_resultado;
-SELECT IF(SUM(resultado <> 'PASS') = 0, 'TODOS OS CENÁRIOS PASSARAM', CONCAT(SUM(resultado <> 'PASS'), ' CENÁRIO(S) COM FALHA')) AS resumo
+SELECT IF(SUM(resultado NOT LIKE 'PASS%') = 0, 'TODOS OS CENÁRIOS PASSARAM', CONCAT(SUM(resultado NOT LIKE 'PASS%'), ' CENÁRIO(S) COM FALHA')) AS resumo
 FROM adega_t_resultado;
 
 DROP PROCEDURE IF EXISTS adega_t_igual;
+DROP PROCEDURE IF EXISTS adega_t_igual_ou_na;
 DROP PROCEDURE IF EXISTS adega_t_checksum_view;
 DROP TEMPORARY TABLE IF EXISTS adega_t_resultado;
 DROP TEMPORARY TABLE IF EXISTS adega_t_assinatura;

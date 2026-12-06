@@ -1,5 +1,5 @@
 # scripts/aplicar-migrations.ps1
-# Faz backup do banco adega_underground, aplica as migrations 011 a 020 (nessa ordem) e roda os
+# Faz backup do banco adega_underground, aplica as migrations 011 a 021 (nessa ordem) e roda os
 # cenarios de aceite de validacao/ que existirem. Execute na RAIZ do repositorio `database`:
 #   .\scripts\aplicar-migrations.ps1
 # (o script tambem funciona chamado de outra pasta: ele entra na raiz do repositorio sozinho).
@@ -62,7 +62,8 @@ try {
         "migrations\017_endurecimento_estoque_combo_indices.sql",
         "migrations\018_promocao.sql",
         "migrations\019_composicao_combo_na_venda.sql",
-        "migrations\020_custo_unitario_item_evento.sql")) {
+        "migrations\020_custo_unitario_item_evento.sql",
+        "migrations\021_limpa_imagem_invalida_amstel.sql")) {
         if (-not (Test-Path $m)) { throw "Migration $m nao encontrada." }
         Write-Host "== Aplicando $m" -ForegroundColor Cyan
         cmd /c "mysql --default-character-set=utf8mb4 -u $Usuario < $m"

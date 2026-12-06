@@ -13,11 +13,11 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_caixa_passo2.sql` | Cenários do passo 2 do caixa (sangria, entrada, devolução, cancelamento, dose). **Aplica a migration 011 duas vezes** (teste de idempotência) e depois roda as regras numa transação com `ROLLBACK`. Execute da raiz do repositório: `mysql --default-character-set=utf8mb4 -u root -p -e "source validacao/cenarios_aceite_caixa_passo2.sql"`. |
 | `validacao/cenarios_aceite_devolucao_parcial.sql` | Cenários da devolução parcial. Exige a 011 aplicada; **aplica a migration 012 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_015.sql` | Cenários da 015 (índices de perdas e da garrafa aberta, autor e motivo obrigatórios em perda, amostra e ajuste). Exige a 011 aplicada; **aplica a migration 015 duas vezes** (idempotência) e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `validacao/cenarios_aceite_migration_016.sql` | Cenários da 016 (recebimento de fiado na `vw_caixa_resumo`). Exige a 012 aplicada; confere que os números atuais da view não mudam, **aplica a migration 016 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_migration_016.sql` | Cenários da 016 (recebimento de fiado na `vw_caixa_resumo`). Exige a 012 aplicada; confere que os números atuais da view não mudam, **aplica a migration 016 duas vezes** (idempotência e schema da view) e roda as regras numa transação com `ROLLBACK`. Se a base já tiver evento que não é `VENDA` com caixa e pagamento (contagem na base inteira, ex.: `RECEBIMENTO` de fiado lançado pelo sistema), a 016 muda esses números de propósito: os cenários "Dados: nenhum evento não VENDA..." e "Dados atuais: colunas antigas..." saem como `PASS (N/A: base já tem RECEBIMENTO em caixa; validado em base limpa)`. Em seed limpo eles valem normalmente. Não usa "016 já aplicada" como atalho: o script reaplica a 011/012 antes deste cenário e a view volta sem as colunas da 016. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_017.sql` | Cenários da 017 (índices do histórico de estoque e do extrato do cliente, autor e motivo em perda/amostra/ajuste de estoque, `CHECK`s do combo). Exige a 012 aplicada; mostra a contagem de violações, **aplica a migration 017 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `validacao/cenarios_aceite_migration_018.sql` | Cenários da 018 (promoção: vigência, produto e categoria, `CHECK`s da promoção e do item; vendas antigas, `vw_caixa_resumo` e totais iguais). **Aplica a migration 018 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_migration_018.sql` | Cenários da 018 (promoção: vigência, produto e categoria, `CHECK`s da promoção e do item; vendas antigas, `vw_caixa_resumo` e totais iguais, limitados aos eventos e caixas que existiam no início do arquivo). **Aplica a migration 018 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_019.sql` | Cenários da 019 (composição do combo na venda). Exige a 017 aplicada; **aplica a migration 019 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 020 + cenários de aceite. Ver "Aplicar as migrations 011 a 020 com o script". |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 021 + cenários de aceite. Ver "Aplicar as migrations 011 a 021 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
@@ -74,10 +74,13 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
     `tbl_evento.subtotal` = soma dos `subtotal_item` (já promocionais) e `total = subtotal - desconto manual`, como hoje.
 14. A `019` cria `evento_combo_item` (composição do combo gravada na venda: componente, quantidade por combo e
     total; FK composta para `item_evento`). Tabela nova, sem backfill: vendas antigas de combo ficam sem linhas.
+15. A `021` só corrige dados: `UPDATE tbl_produto SET imagem = NULL WHERE imagem = 'amstel_latao.png'` (imagem do
+    seed que não é URL e é rejeitada pelo front). O `script_create_database.sql` já insere NULL. Re-executável: na
+    segunda vez não altera nenhuma linha.
 
-## Aplicar as migrations 011 a 020 com o script (Windows)
+## Aplicar as migrations 011 a 021 com o script (Windows)
 
-`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 020, e
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 021, e
 execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`, `devolucao_parcial`,
 `migration_015` a `migration_019`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
 

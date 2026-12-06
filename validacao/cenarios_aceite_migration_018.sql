@@ -46,10 +46,11 @@ BEGIN
     INSERT INTO adega_t_resultado VALUES (p_nome, IF(v_erro = 0, 'PASS', 'FAIL (era para ser aceito)'));
 END$$
 
--- Impressão digital dos números que não podem mudar: vw_caixa_resumo inteira (todas as colunas que existirem),
--- totais de venda do dashboard e valores dos itens.
+-- Impressão digital dos números que não podem mudar: vw_caixa_resumo (todas as colunas que existirem), totais de
+-- venda do dashboard e valores dos itens. Limitada ao que já existia no início deste arquivo (caixas até
+-- p_corte_caixa, eventos e itens até p_corte_evento), para não depender de dados novos.
 DROP PROCEDURE IF EXISTS adega_t_checksum_numeros$$
-CREATE PROCEDURE adega_t_checksum_numeros(OUT p_md5 CHAR(32))
+CREATE PROCEDURE adega_t_checksum_numeros(IN p_corte_caixa INT, IN p_corte_evento INT, OUT p_md5 CHAR(32))
 BEGIN
     DECLARE v_view TEXT;
     SELECT GROUP_CONCAT(CONCAT('IFNULL(`', COLUMN_NAME, '`,''N'')') ORDER BY ORDINAL_POSITION SEPARATOR ',')
@@ -57,18 +58,38 @@ BEGIN
       FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'vw_caixa_resumo';
     SET @adega_t_sql = CONCAT('SELECT IFNULL(GROUP_CONCAT(CONCAT_WS(''|'',', v_view,
-                              ') ORDER BY id_caixa SEPARATOR ''#''), '''') INTO @adega_t_view FROM vw_caixa_resumo');
+                              ') ORDER BY id_caixa SEPARATOR ''#''), '''') INTO @adega_t_view FROM vw_caixa_resumo',
+                              ' WHERE id_caixa <= ', p_corte_caixa);
     PREPARE adega_t_stmt FROM @adega_t_sql;
     EXECUTE adega_t_stmt;
     DEALLOCATE PREPARE adega_t_stmt;
     SELECT MD5(CONCAT_WS('#', @adega_t_view,
         (SELECT IFNULL(GROUP_CONCAT(CONCAT_WS('|', DATE(data_hora_evento), status, IFNULL(subtotal,'N'),
                 desconto_valor, IFNULL(total,'N')) ORDER BY id_evento SEPARATOR ';'), '')
-         FROM tbl_evento WHERE tipo = 'VENDA'),
+         FROM tbl_evento WHERE tipo = 'VENDA' AND id_evento <= p_corte_evento),
         (SELECT IFNULL(GROUP_CONCAT(CONCAT_WS('|', id_evento, id_produto, quantidade, IFNULL(preco_unitario,'N'),
                 IFNULL(subtotal_item,'N')) ORDER BY id_evento, id_produto SEPARATOR ';'), '')
-         FROM item_evento)))
+         FROM item_evento WHERE id_evento <= p_corte_evento)))
       INTO p_md5;
+END$$
+
+-- Impressão digital das colunas de promoção dos itens até p_corte_evento. Só existe depois da 018: antes dela
+-- devolve NULL (SQL dinâmico, para o arquivo não quebrar quando as colunas ainda não existem).
+DROP PROCEDURE IF EXISTS adega_t_checksum_promocao_itens$$
+CREATE PROCEDURE adega_t_checksum_promocao_itens(IN p_corte_evento INT, OUT p_md5 CHAR(32))
+BEGIN
+    SET @adega_t_promo = NULL;
+    IF EXISTS (SELECT 1 FROM information_schema.COLUMNS
+               WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'item_evento' AND COLUMN_NAME = 'preco_cheio') THEN
+        SET @adega_t_sql = CONCAT('SELECT MD5(IFNULL(GROUP_CONCAT(CONCAT_WS(''|'', id_evento, id_produto, ',
+            'IFNULL(preco_cheio,''N''), desconto_promocao, IFNULL(id_promocao,''N'')) ',
+            'ORDER BY id_evento, id_produto SEPARATOR '';''), '''')) INTO @adega_t_promo ',
+            'FROM item_evento WHERE id_evento <= ', p_corte_evento);
+        PREPARE adega_t_stmt FROM @adega_t_sql;
+        EXECUTE adega_t_stmt;
+        DEALLOCATE PREPARE adega_t_stmt;
+    END IF;
+    SET p_md5 = @adega_t_promo;
 END$$
 DELIMITER ;
 
@@ -76,17 +97,30 @@ CALL adega_t_igual('Pré-requisito: migration 004 aplicada (item_evento.preco_un
     (SELECT COUNT(*) FROM information_schema.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'item_evento' AND COLUMN_NAME = 'preco_unitario'));
 
+-- Corte: o que existia no início deste arquivo. Contagens e impressões digitais olham só para eventos, itens e
+-- caixas até aqui, para não depender de dados novos: depois da 018 o sistema grava itens com promoção, e esses
+-- itens não são "vendas antigas".
+SELECT COUNT(*) INTO @adega_t_018_ja_aplicada FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'item_evento' AND COLUMN_NAME = 'preco_cheio';
+SELECT IFNULL(MAX(id_evento), 0) INTO @adega_t_corte_evento FROM tbl_evento;
+SELECT IFNULL(MAX(id_caixa), 0) INTO @adega_t_corte_caixa FROM caixa;
+
 -- Contagem ANTES da 018: itens que violariam chk_item_evento_subtotal. Se não for 0, a 018 mostra AVISO,
 -- não cria o CHECK e o cenário "CHECKs existem" falha.
-SELECT CONCAT('Violações antes da 018: item_evento subtotal <> quantidade x preço = ',
-              (SELECT COUNT(*) FROM item_evento WHERE preco_unitario IS NOT NULL AND subtotal_item IS NOT NULL
-                 AND subtotal_item <> quantidade * preco_unitario)) AS contagem;
+SELECT CONCAT('Violações antes da 018 (eventos até o id ', @adega_t_corte_evento,
+              '): item_evento subtotal <> quantidade x preço = ',
+              (SELECT COUNT(*) FROM item_evento WHERE id_evento <= @adega_t_corte_evento
+                 AND preco_unitario IS NOT NULL AND subtotal_item IS NOT NULL
+                 AND subtotal_item <> quantidade * preco_unitario),
+              IF(@adega_t_018_ja_aplicada > 0, ' (018 já estava aplicada)', '')) AS contagem;
 CALL adega_t_igual('Dados: nenhum item com subtotal_item <> quantidade x preco_unitario', 0,
-    (SELECT COUNT(*) FROM item_evento WHERE preco_unitario IS NOT NULL AND subtotal_item IS NOT NULL
+    (SELECT COUNT(*) FROM item_evento WHERE id_evento <= @adega_t_corte_evento
+       AND preco_unitario IS NOT NULL AND subtotal_item IS NOT NULL
        AND subtotal_item <> quantidade * preco_unitario));
 
-CALL adega_t_checksum_numeros(@adega_t_antes);
-SELECT COUNT(*) INTO @adega_t_itens_antes FROM item_evento;
+CALL adega_t_checksum_numeros(@adega_t_corte_caixa, @adega_t_corte_evento, @adega_t_antes);
+CALL adega_t_checksum_promocao_itens(@adega_t_corte_evento, @adega_t_promo_antes);
+SELECT COUNT(*) INTO @adega_t_itens_antes FROM item_evento WHERE id_evento <= @adega_t_corte_evento;
 
 DROP TEMPORARY TABLE IF EXISTS adega_t_assinatura;
 CREATE TEMPORARY TABLE adega_t_assinatura (execucao INT, assinatura CHAR(32)) ENGINE=MEMORY;
@@ -128,14 +162,22 @@ CALL adega_t_igual('Idempotência: nenhuma procedure auxiliar adega_mig_* ficou 
     (SELECT COUNT(*) FROM information_schema.ROUTINES
      WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME LIKE 'adega\_mig\_%'));
 
-CALL adega_t_checksum_numeros(@adega_t_depois);
+CALL adega_t_checksum_numeros(@adega_t_corte_caixa, @adega_t_corte_evento, @adega_t_depois);
 CALL adega_t_igual('Números: vw_caixa_resumo, totais de venda e itens idênticos antes e depois', 1,
     @adega_t_antes = @adega_t_depois);
+-- 1ª aplicação: nenhum item que existia antes da 018 pode sair com preço cheio, desconto ou promoção.
+-- 018 já aplicada: os itens até o corte podem ter promoção legítima (gravada pelo sistema depois da 018); a prova
+-- é que a nova execução não mexe nessas colunas (impressão digital idêntica antes e depois).
 CALL adega_t_igual('Vendas antigas: nenhum item ganhou preço cheio, desconto ou promoção', 0,
-    (SELECT COUNT(*) FROM item_evento
-     WHERE preco_cheio IS NOT NULL OR desconto_promocao <> 0 OR id_promocao IS NOT NULL));
+    IF(@adega_t_018_ja_aplicada > 0, 0,
+       (SELECT COUNT(*) FROM item_evento
+        WHERE id_evento <= @adega_t_corte_evento
+          AND (preco_cheio IS NOT NULL OR desconto_promocao <> 0 OR id_promocao IS NOT NULL))));
+CALL adega_t_checksum_promocao_itens(@adega_t_corte_evento, @adega_t_promo_depois);
+CALL adega_t_igual('Vendas existentes: preço cheio, desconto e promoção dos itens não mudam ao reaplicar', 1,
+    IF(@adega_t_018_ja_aplicada > 0, @adega_t_promo_antes <=> @adega_t_promo_depois, 1));
 CALL adega_t_igual('Vendas antigas: número de itens não mudou', @adega_t_itens_antes,
-    (SELECT COUNT(*) FROM item_evento));
+    (SELECT COUNT(*) FROM item_evento WHERE id_evento <= @adega_t_corte_evento));
 
 CALL adega_t_igual('Schema: item_evento tem preco_cheio NULL, desconto_promocao NOT NULL DEFAULT 0, id_promocao NULL', 3,
     (SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -330,5 +372,6 @@ DROP PROCEDURE IF EXISTS adega_t_igual;
 DROP PROCEDURE IF EXISTS adega_t_rejeita;
 DROP PROCEDURE IF EXISTS adega_t_aceita;
 DROP PROCEDURE IF EXISTS adega_t_checksum_numeros;
+DROP PROCEDURE IF EXISTS adega_t_checksum_promocao_itens;
 DROP TEMPORARY TABLE IF EXISTS adega_t_resultado;
 DROP TEMPORARY TABLE IF EXISTS adega_t_assinatura;

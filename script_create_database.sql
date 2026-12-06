@@ -650,7 +650,7 @@ INSERT INTO tbl_produto
 (nome, preco, ativo, embalagem, volume_ml, id_categoria, imagem, qtd_minimo, qtd_unidade, id_produto_pai)
 VALUES
 ('Cerveja Heineken Long Neck', 9.50, 1, 'GARRAFA', 330, 1, 'heineken_ln.png', 50, 120, NULL),
-('Cerveja Amstel Latão', 6.00, 1, 'LATA', 473, 1, 'amstel_latao.png', 40, 85, NULL),
+('Cerveja Amstel Latão', 6.00, 1, 'LATA', 473, 1, NULL, 40, 85, NULL),
 ('Refrigerante Coca-Cola Lata', 5.00, 1, 'LATA', 350, 1, 'coca_lata.png', 30, 60, NULL),
 ('Vodka Smirnoff 998ml', 45.00, 1, 'GARRAFA', 998, 1, 'smirnoff_garrafa.png', 10, 15, NULL),
 ('Whisky Red Label 1L', 110.00, 1, 'GARRAFA', 1000, 1, 'red_label.png', 5, 8, NULL),
