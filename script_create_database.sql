@@ -603,6 +603,7 @@ INSERT INTO dmsao_permissao (permissao) VALUES
 ('produtos_ver'),
 ('produtos_criar'),
 ('produtos_excluir'),
+('produtos_preco'),
 
 ('estoque_ver'),
 ('estoque_entrada'),
@@ -613,7 +614,11 @@ INSERT INTO dmsao_permissao (permissao) VALUES
 ('vendas_registrar'),
 ('vendas_desconto'),
 ('vendas_cancelar'),
-('vendas_historico');
+('vendas_historico'),
+('vendas_atribuir'),
+
+('caixa_abrir_fechar'),
+('caixa_movimentar');
 
 -- =========================================================================
 -- 1. CATEGORIAS (dmsao_categoria)
@@ -633,6 +638,14 @@ INSERT INTO tbl_funcionario (nome_usuario, senha_cripto, cpf, celular, email) VA
 ('caixa_lucas', '$2b$10$6v8xQKDMsrI4A9x7e6Ga0eyGDSCToewV5STeEYvuIfuaqJdeYq7R2', '22233344455', '11988887777', 'lucas.caixa@adegaunderground.com'),
 ('barman_igor', '$2b$10$Sm7y7uVJguqsJcaw26EKnuzZcUA//JhgLRdh26ZKEN6TOjlSQBVO.', '33344455566', '11977776666', 'igor.drinks@adegaunderground.com');
 
+-- O admin recebe todas as permissões: sem isso, num banco recém-criado nenhum usuário tem permissão e não há quem
+-- conceda permissões aos outros. caixa_lucas e barman_igor ficam sem vínculo (o admin concede pelo sistema).
+INSERT INTO permissao_funcionario (tbl_funcionario_id_funcionario, dmsao_permissao_id_permissao)
+SELECT f.id_funcionario, p.id_permissao
+FROM tbl_funcionario f
+CROSS JOIN dmsao_permissao p
+WHERE f.nome_usuario = 'admin';
+
 -- =========================================================================
 -- 3. CLIENTES (tbl_cliente)
 -- =========================================================================
@@ -649,26 +662,26 @@ INSERT INTO tbl_cliente (compra_fiado, nome, email, telefone, saldo_devedor) VAL
 INSERT INTO tbl_produto
 (nome, preco, ativo, embalagem, volume_ml, id_categoria, imagem, qtd_minimo, qtd_unidade, id_produto_pai)
 VALUES
-('Cerveja Heineken Long Neck', 9.50, 1, 'GARRAFA', 330, 1, 'heineken_ln.png', 50, 120, NULL),
+('Cerveja Heineken Long Neck', 9.50, 1, 'GARRAFA', 330, 1, NULL, 50, 120, NULL),
 ('Cerveja Amstel Latão', 6.00, 1, 'LATA', 473, 1, NULL, 40, 85, NULL),
-('Refrigerante Coca-Cola Lata', 5.00, 1, 'LATA', 350, 1, 'coca_lata.png', 30, 60, NULL),
-('Vodka Smirnoff 998ml', 45.00, 1, 'GARRAFA', 998, 1, 'smirnoff_garrafa.png', 10, 15, NULL),
-('Whisky Red Label 1L', 110.00, 1, 'GARRAFA', 1000, 1, 'red_label.png', 5, 8, NULL),
-('Energético Monster 473ml', 12.00, 1, 'LATA', 473, 1, 'monster_lata.png', 20, 45, NULL),
+('Refrigerante Coca-Cola Lata', 5.00, 1, 'LATA', 350, 1, NULL, 30, 60, NULL),
+('Vodka Smirnoff 998ml', 45.00, 1, 'GARRAFA', 998, 1, NULL, 10, 15, NULL),
+('Whisky Red Label 1L', 110.00, 1, 'GARRAFA', 1000, 1, NULL, 5, 8, NULL),
+('Energético Monster 473ml', 12.00, 1, 'LATA', 473, 1, NULL, 20, 45, NULL),
 
 -- Bebidas Fracionadas (Doses base para controle de estoque)
-('Dose Vodka Smirnoff', 8.00, 1, 'N/D', 50, 2, 'dose_smirnoff.png', 0, 0, 4),
-('Dose Whisky Red Label', 15.00, 1, 'N/D', 50, 2, 'dose_redlabel.png', 0, 0, 5),
+('Dose Vodka Smirnoff', 8.00, 1, 'N/D', 50, 2, NULL, 0, 0, 4),
+('Dose Whisky Red Label', 15.00, 1, 'N/D', 50, 2, NULL, 0, 0, 5),
 
 -- Diversos
-('Gelo de Coco Copão', 4.00, 1, 'N/D', NULL, 3, 'gelo_coco.png', 15, 35, NULL),
-('Batata Pringles Original', 14.00, 1, 'N/D', NULL, 3, 'pringles.png', 10, 22, NULL),
+('Gelo de Coco Copão', 4.00, 1, 'N/D', NULL, 3, NULL, 15, 35, NULL),
+('Batata Pringles Original', 14.00, 1, 'N/D', NULL, 3, NULL, 10, 22, NULL),
 
 -- Drinks preparados
-('Copão de Cavalo de Troia', 25.00, 1, 'N/D', 200, 4, 'copao_cavalo.png', 0, 0, 4),
+('Copão de Cavalo de Troia', 25.00, 1, 'N/D', 200, 4, NULL, 0, 0, 4),
 
 -- Combos (O produto "Combo" possui um preço cheio)
-('Combo Red Label + 5 Monster + Gelo', 160.00, 1, 'N/D', 250, 5, 'combo_red_monster.png', 0, 0, 5);
+('Combo Red Label + 5 Monster + Gelo', 160.00, 1, 'N/D', 250, 5, NULL, 0, 0, 5);
 
 -- =========================================================================
 -- 5. EVENTOS / MOVIMENTAÇÕES (tbl_evento)
