@@ -638,13 +638,20 @@ INSERT INTO tbl_funcionario (nome_usuario, senha_cripto, cpf, celular, email) VA
 ('caixa_lucas', '$2b$10$6v8xQKDMsrI4A9x7e6Ga0eyGDSCToewV5STeEYvuIfuaqJdeYq7R2', '22233344455', '11988887777', 'lucas.caixa@adegaunderground.com'),
 ('barman_igor', '$2b$10$Sm7y7uVJguqsJcaw26EKnuzZcUA//JhgLRdh26ZKEN6TOjlSQBVO.', '33344455566', '11977776666', 'igor.drinks@adegaunderground.com');
 
--- O admin recebe todas as permissões: sem isso, num banco recém-criado nenhum usuário tem permissão e não há quem
--- conceda permissões aos outros. caixa_lucas e barman_igor ficam sem vínculo (o admin concede pelo sistema).
+-- Perfis do seed: admin e barman_igor são administradores e recebem todas as permissões (sem isso, num banco
+-- recém-criado não há quem conceda permissões aos outros); caixa_lucas é vendedor e recebe só o necessário para vender.
 INSERT INTO permissao_funcionario (tbl_funcionario_id_funcionario, dmsao_permissao_id_permissao)
 SELECT f.id_funcionario, p.id_permissao
 FROM tbl_funcionario f
 CROSS JOIN dmsao_permissao p
-WHERE f.nome_usuario = 'admin';
+WHERE f.nome_usuario IN ('admin', 'barman_igor');
+
+INSERT INTO permissao_funcionario (tbl_funcionario_id_funcionario, dmsao_permissao_id_permissao)
+SELECT f.id_funcionario, p.id_permissao
+FROM tbl_funcionario f
+CROSS JOIN dmsao_permissao p
+WHERE f.nome_usuario = 'caixa_lucas'
+  AND p.permissao IN ('produtos_ver', 'estoque_ver', 'vendas_registrar', 'vendas_historico', 'caixa_abrir_fechar');
 
 -- =========================================================================
 -- 3. CLIENTES (tbl_cliente)

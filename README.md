@@ -24,6 +24,12 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 
 Execute o `script_create_database.sql` inteiro.
 
+**Perfis do seed:** `admin` e `barman_igor` são administradores, com as 21 permissões. `caixa_lucas` é vendedor,
+com `produtos_ver`, `estoque_ver`, `vendas_registrar`, `vendas_historico` e `caixa_abrir_fechar`.
+
+**Banco antigo na sua máquina:** para ficar com esse seed, execute o novo `script_create_database.sql`. Ele
+**APAGA todos os dados** do banco `adega_underground` (`DROP DATABASE`): faça backup antes se precisar deles.
+
 Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < arquivo.sql`
 (sem isso os acentos podem ser gravados errado). Os scripts já começam com `SET NAMES utf8mb4`.
 
