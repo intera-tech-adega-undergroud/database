@@ -1,0 +1,27 @@
+name: Apply database migrations
+on:
+  push:
+    branches: [main]
+    paths: ['migrations/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Run pending idempotent migrations on private DB host
+        env:
+          REGION: ${{ vars.AWS_REGION }}
+          SECRET_ARN: ${{ vars.ADEGA_SECRET_ARN }}
+        run: |
+          set -euo pipefail
+          CMD="set -e; SECRET=\$(aws secretsmanager get-secret-value --region '$REGION' --secret-id '$SECRET_ARN' --query SecretString --output text); DBPASS=\$(echo \"\$SECRET\" | jq -r .DB_PASSWORD); rm -rf /opt/adega/database-update; git clone --depth 1 https://github.com/intera-tech-adega-undergroud/database.git /opt/adega/database-update; for f in /opt/adega/database-update/migrations/*.sql; do [ -f \"\$f\" ] || continue; echo Applying \$(basename \"\$f\"); docker exec -i adega-mysql mysql -uroot -p\"\$DBPASS\" adega_underground < \"\$f\"; done"
+          PARAMS=$(jq -n --arg c "$CMD" '{commands:[$c]}')
+          ID=$(aws ssm send-command --document-name AWS-RunShellScript --targets "Key=tag:Project,Values=adega-underground" "Key=tag:Role,Values=Backend" --parameters "$PARAMS" --comment "Apply Adega DB migrations" --query 'Command.CommandId' --output text)
+          aws ssm wait command-executed --command-id "$ID" --instance-id "$(aws ec2 describe-instances --filters Name=tag:Project,Values=adega-underground Name=tag:Role,Values=Backend Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)"
