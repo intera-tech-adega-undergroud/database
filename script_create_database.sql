@@ -818,6 +818,542 @@ WHERE e.tipo = 'VENDA'
   AND e.total IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM evento_pagamento ep WHERE ep.id_evento = e.id_evento);
 
+
+-- =========================================================================
+-- 10. DADOS DE DEMONSTRAÇÃO
+-- =========================================================================
+-- Histórico de 6 dias (D-6 a D-1, relativo ao dia em que o script roda), gravado como o back-end grava:
+-- caixa por dia (aberto e fechado por caixa_lucas), vendas com itens, pagamentos, custo congelado e
+-- composição do combo/drink, livros de estoque (unidades) e de volume (ml) com saldo antes/depois encadeado,
+-- perdas/amostra com custo_total, cancelamento, devolução parcial, recebimentos de fiado, sangrias e
+-- suprimentos. HOJE fica vazio (nenhuma venda, nenhum caixa aberto) para o caixa ser aberto ao vivo.
+-- Vendas históricas não usam promoção (preco_cheio NULL); a promoção começa depois do último fechamento.
+-- Conferência: validacao/cenarios_aceite_seed_demo.sql.
+
+-- 10.1 Custos unitários (dose, drink e combo não têm custo próprio: o custo deles é derivado na venda)
+UPDATE tbl_produto SET custo_unitario = 5.50 WHERE nome = 'Cerveja Heineken Long Neck';
+UPDATE tbl_produto SET custo_unitario = 3.80 WHERE nome = 'Cerveja Amstel Latão';
+UPDATE tbl_produto SET custo_unitario = 3.50 WHERE nome = 'Refrigerante Coca-Cola Lata';
+UPDATE tbl_produto SET custo_unitario = 32.00 WHERE nome = 'Vodka Smirnoff 998ml';
+UPDATE tbl_produto SET custo_unitario = 78.00 WHERE nome = 'Whisky Red Label 1L';
+UPDATE tbl_produto SET custo_unitario = 6.00 WHERE nome = 'Energético Monster 473ml';
+UPDATE tbl_produto SET custo_unitario = 2.00 WHERE nome = 'Gelo de Coco Copão';
+UPDATE tbl_produto SET custo_unitario = 8.50 WHERE nome = 'Batata Pringles Original';
+
+-- 10.2 Clientes novos (fiado liberado)
+INSERT INTO tbl_cliente (id_cliente, compra_fiado, nome, email, telefone, saldo_devedor) VALUES
+(5, 1, 'Rafael Mendes', NULL, NULL, 0.00),
+(6, 1, 'Juninho', NULL, NULL, 0.00);
+
+-- 10.3 Perfis: barman_igor deixa de ser administrador e passa a barman (produtos_ver, estoque_ver,
+-- estoque_entrada, estoque_perdas, estoque_historico, vendas_registrar). Sem caixa, sem usuários e sem
+-- histórico de vendas. admin continua com todas as permissões e caixa_lucas continua vendedor (seção 2).
+DELETE pf FROM permissao_funcionario pf
+JOIN tbl_funcionario f ON f.id_funcionario = pf.tbl_funcionario_id_funcionario
+JOIN dmsao_permissao p ON p.id_permissao = pf.dmsao_permissao_id_permissao
+WHERE f.nome_usuario = 'barman_igor'
+  AND p.permissao NOT IN ('produtos_ver', 'estoque_ver', 'estoque_entrada', 'estoque_perdas',
+                          'estoque_historico', 'vendas_registrar');
+
+-- 10.4 Caixas (um por dia, fundo R$ 100; D-2 com R$ 150). Gravados já fechados: esperado = fórmula da
+-- vw_caixa_resumo (fundo + dinheiro + fiado em dinheiro + entradas - sangrias - devoluções em dinheiro).
+INSERT INTO caixa (id_caixa, id_funcionario_responsavel, aberto_em, fundo_inicial, status, fechado_em,
+                   id_funcionario_fechamento, valor_esperado, valor_contado, diferenca, observacao) VALUES
+(1, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '17:30:00'), 100.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '23:50:00'), 2, 245.00, 245.00, 0.00, NULL),
+(2, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '17:30:00'), 100.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:50:00'), 2, 320.50, 320.50, 0.00, NULL),
+(3, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '17:30:00'), 100.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:50:00'), 2, 139.50, 137.50, -2.00, 'Faltaram R$ 2,00 na contagem (provável troco dado a mais)'),
+(4, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '17:30:00'), 100.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '23:50:00'), 2, 493.50, 493.50, 0.00, NULL),
+(5, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '17:30:00'), 150.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:50:00'), 2, 98.00, 99.00, 1.00, 'Sobrou R$ 1,00 na gaveta'),
+(6, 2, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '17:30:00'), 100.00, 'FECHADO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:50:00'), 2, 328.00, 328.00, 0.00, NULL);
+
+-- 10.5 Garrafas: a Vodka aberta da seção 8 esvazia no histórico e a venda abre outra (a 4, criada pela
+-- venda como garrafa nova, porque não havia Vodka lacrada). A Whisky aberta da seção 8 é consumida até
+-- 0 ml e continua como na seção 8; a Whisky lacrada (1000 ml) fica para a demo.
+UPDATE tbl_unidade_bebida SET ml_atual = 0, status = 'ESGOTADA', esgotada_em = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00') WHERE id_unidade_bebida = 1;
+INSERT INTO tbl_unidade_bebida (id_unidade_bebida, ml_inicial, ml_atual, status, id_produto, aberta_em, esgotada_em) VALUES (4, 998, 396, 'ABERTO', 4, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+
+-- 10.6 Movimento do histórico, em ordem cronológica (ids de evento a partir de 9)
+
+-- Venda 9 (D-6 18:05)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (9, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:05:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 52.00, NULL, NULL, 0.00, NULL, 52.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (9, 1, 60.00, 52.00, 8.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:05:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -4, 120, 116, 9, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:05:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (9, 1, 4, 9.50, 38.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 22, 21, 9, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:05:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (9, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+-- Venda 10 (D-6 18:40)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (10, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:40:00'), NULL, 'PIX', 1, NULL, 2, 2, 36.00, NULL, NULL, 0.00, NULL, 36.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (10, 2, 36.00, 36.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:40:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 85, 79, 10, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '18:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (10, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+
+-- Venda 11 (D-6 19:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (11, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '19:20:00'), NULL, 'DEBITO', 1, NULL, 3, 3, 38.00, NULL, NULL, 0.00, NULL, 38.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (11, 3, 38.00, 38.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '19:20:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 1000, 900, 8, 11, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '19:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (11, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -2, 35, 33, 11, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '19:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (11, 9, 2, 4.00, 8.00, NULL, 0, NULL, 2.00);
+
+-- Venda 12 (D-6 20:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (12, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '20:10:00'), NULL, 'CREDITO', 1, NULL, 1, 1, 160.00, 'VALOR', NULL, 10.00, 1, 150.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (12, 4, 150.00, 150.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '20:10:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (5, 'VENDA', -1, 8, 7, 12, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '20:10:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -5, 45, 40, 12, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '20:10:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 33, 32, 12, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '20:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (12, 12, 1, 160.00, 160.00, NULL, 0, NULL, 110.00);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (12, 12, 5, 1, 1, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (12, 12, 6, 5, 5, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (12, 12, 9, 1, 1, NULL);
+
+-- Venda 13 (D-6 21:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (13, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:00:00'), NULL, 'PIX+DINHEIRO', 1, NULL, 2, 2, 81.00, NULL, NULL, 0.00, NULL, 81.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (13, 2, 50.00, 50.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:00:00'));
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (13, 1, 40.00, 31.00, 9.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 116, 110, 13, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (13, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -2, 40, 38, 13, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (13, 6, 2, 12.00, 24.00, NULL, 0, NULL, 6.00);
+
+-- Venda 14 (D-6 21:45)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (14, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:45:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 62.00, NULL, NULL, 0.00, NULL, 62.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (14, 1, 62.00, 62.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:45:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 79, 75, 14, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (14, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -2, 60, 58, 14, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (14, 3, 2, 5.00, 10.00, NULL, 0, NULL, 3.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 21, 19, 14, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '21:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (14, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+-- Venda 15 (D-6 22:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (15, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '22:30:00'), NULL, 'PIX', 1, NULL, 3, 3, 55.00, NULL, NULL, 0.00, NULL, 55.00, 'CONCLUIDA', 0, 1);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (15, 2, 55.00, 55.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '22:30:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -200, 498, 298, 11, 15, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '22:30:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 32, 31, 15, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '22:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (15, 11, 1, 25.00, 25.00, NULL, 0, NULL, 8.41);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (15, 11, 4, 1, 1, 200);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (15, 11, 9, 1, 1, NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 900, 800, 8, 15, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 6 DAY), '22:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (15, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento, criado_em) VALUES (2, 'ENTRADA_ADICIONAL', 50.00, 'Reforço de troco (notas de R$ 5 e R$ 10)', 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '17:35:00'));
+
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'PERDA', -1, 15, 14, NULL, 3, 'Garrafa quebrada ao repor a prateleira', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '18:10:00'), 32.00);
+
+-- Venda 16 (D-5 18:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (16, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '18:20:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 55.50, NULL, NULL, 0.00, NULL, 55.50, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (16, 1, 60.00, 55.50, 4.50, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '18:20:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -5, 110, 105, 16, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '18:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (16, 1, 5, 9.50, 47.50, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -2, 31, 29, 16, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '18:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (16, 9, 2, 4.00, 8.00, NULL, 0, NULL, 2.00);
+
+-- Venda 17 (D-5 19:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (17, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:00:00'), NULL, 'FIADO', 0, 2, 2, 2, 71.00, NULL, NULL, 0.00, NULL, 71.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (17, 5, 71.00, 71.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 105, 99, 17, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (17, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 19, 18, 17, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (17, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+-- Venda 18 (D-5 19:45)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (18, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:45:00'), NULL, 'CREDITO', 1, NULL, 3, 3, 57.00, NULL, NULL, 0.00, NULL, 57.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (18, 4, 57.00, 57.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:45:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -150, 800, 650, 8, 18, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (18, 8, 3, 15.00, 45.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -1, 38, 37, 18, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '19:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (18, 6, 1, 12.00, 12.00, NULL, 0, NULL, 6.00);
+
+-- Venda 19 (D-5 20:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (19, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '20:30:00'), NULL, 'PIX', 1, NULL, 2, 2, 64.00, NULL, NULL, 0.00, NULL, 64.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (19, 2, 64.00, 64.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '20:30:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 75, 69, 19, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '20:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (19, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 18, 16, 19, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '20:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (19, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+-- Venda 20 (D-5 21:15)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (20, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '21:15:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 53.00, NULL, NULL, 0.00, NULL, 53.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (20, 1, 53.00, 53.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '21:15:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -4, 99, 95, 20, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '21:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (20, 1, 4, 9.50, 38.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -3, 58, 55, 20, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '21:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (20, 3, 3, 5.00, 15.00, NULL, 0, NULL, 3.50);
+
+-- Venda 21 (D-5 22:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (21, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL, 'DEBITO', 1, NULL, 3, 3, 41.00, NULL, NULL, 0.00, NULL, 41.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (21, 3, 41.00, 41.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -200, 298, 98, 11, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 29, 28, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (21, 11, 1, 25.00, 25.00, NULL, 0, NULL, 8.41);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (21, 11, 4, 1, 1, 200);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (21, 11, 9, 1, 1, NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -98, 98, 0, 7, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'ABERTURA_GARRAFA', -1, 14, 13, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'ABERTURA', 0, 998, 998, NULL, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'VENDA', -2, 998, 996, 7, 21, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '22:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (21, 7, 2, 8.00, 16.00, NULL, 0, NULL, 1.60);
+
+-- Venda 22 (D-5 23:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (22, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:00:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 62.00, NULL, NULL, 0.00, NULL, 62.00, 'CONCLUIDA', 0, 2);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (22, 1, 70.00, 62.00, 8.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 69, 65, 22, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (22, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -2, 37, 35, 22, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (22, 6, 2, 12.00, 24.00, NULL, 0, NULL, 6.00);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 16, 15, 22, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 5 DAY), '23:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (22, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'ENTRADA', 60, 95, 155, NULL, 3, 'Reposição semanal do distribuidor', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '17:40:00'), NULL);
+
+-- Venda 23 (D-4 18:15)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (23, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '18:15:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 81.00, NULL, NULL, 0.00, NULL, 81.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (23, 1, 100.00, 81.00, 19.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '18:15:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 155, 149, 23, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '18:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (23, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -2, 35, 33, 23, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '18:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (23, 6, 2, 12.00, 24.00, NULL, 0, NULL, 6.00);
+
+-- Venda 24 (D-4 19:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (24, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'), NULL, 'CREDITO+FIADO', 0, 3, 2, 2, 72.00, NULL, NULL, 0.00, NULL, 72.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (24, 4, 30.00, 30.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'));
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (24, 5, 42.00, 42.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 65, 59, 24, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (24, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 15, 13, 24, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (24, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -2, 28, 26, 24, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (24, 9, 2, 4.00, 8.00, NULL, 0, NULL, 2.00);
+
+-- Venda 25 (D-4 19:50)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (25, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:50:00'), NULL, 'PIX', 1, NULL, 3, 3, 160.00, NULL, NULL, 0.00, NULL, 160.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (25, 2, 160.00, 160.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:50:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (5, 'VENDA', -1, 7, 6, 25, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:50:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -5, 33, 28, 25, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:50:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 26, 25, 25, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '19:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (25, 12, 1, 160.00, 160.00, NULL, 0, NULL, 110.00);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (25, 12, 5, 1, 1, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (25, 12, 6, 5, 5, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (25, 12, 9, 1, 1, NULL);
+
+-- Venda 26 (D-4 20:40)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (26, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '20:40:00'), NULL, 'PIX', 1, NULL, 1, 1, 57.00, 'PERCENTUAL', 10.00, 5.70, 1, 51.30, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (26, 2, 51.30, 51.30, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '20:40:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 149, 143, 26, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '20:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (26, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+
+-- Venda 27 (D-4 21:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (27, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '21:20:00'), NULL, 'DEBITO', 1, NULL, 2, 2, 52.00, NULL, NULL, 0.00, NULL, 52.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (27, 3, 52.00, 52.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '21:20:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 59, 55, 27, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '21:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (27, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 13, 11, 27, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '21:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (27, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+-- Venda 28 (D-4 22:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (28, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:00:00'), NULL, 'PIX', 1, NULL, 3, 3, 34.00, NULL, NULL, 0.00, NULL, 34.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (28, 2, 34.00, 34.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -2, 143, 141, 28, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (28, 1, 2, 9.50, 19.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -50, 650, 600, 8, 28, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (28, 8, 1, 15.00, 15.00, NULL, 0, NULL, 3.90);
+
+-- Cancelamento total da venda 28 (D-4 22:10)
+UPDATE tbl_evento SET status = 'CANCELADA', cancelado_em = TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:10:00'), id_funcionario_cancelamento = 1, motivo_cancelamento = 'Venda lançada em duplicidade' WHERE id_evento = 28;
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'CANCELAMENTO', 2, 141, 143, 28, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:10:00'), NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'CANCELAMENTO', 50, 600, 650, 8, 28, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:10:00'), NULL);
+
+-- Venda 29 (D-4 22:45)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (29, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:45:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 62.50, NULL, NULL, 0.00, NULL, 62.50, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (29, 1, 70.00, 62.50, 7.50, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:45:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -3, 143, 140, 29, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (29, 1, 3, 9.50, 28.50, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 650, 550, 8, 29, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (29, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 25, 24, 29, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '22:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (29, 9, 1, 4.00, 4.00, NULL, 0, NULL, 2.00);
+
+-- Venda 30 (D-4 23:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (30, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:20:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 46.00, NULL, NULL, 0.00, NULL, 46.00, 'CONCLUIDA', 0, 3);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (30, 1, 46.00, 46.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:20:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 55, 49, 30, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (30, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -2, 55, 53, 30, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (30, 3, 2, 5.00, 10.00, NULL, 0, NULL, 3.50);
+
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento, criado_em) VALUES (3, 'SANGRIA', 150.00, 'Sangria para o cofre', 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 4 DAY), '23:35:00'));
+
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'ENTRADA', 48, 49, 97, NULL, 3, 'Reposição semanal do distribuidor', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '17:40:00'), NULL);
+
+-- Venda 31 (D-3 18:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (31, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:10:00'), NULL, 'FIADO', 0, 5, 2, 2, 38.00, NULL, NULL, 0.00, NULL, 38.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (31, 5, 38.00, 38.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:10:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 97, 93, 31, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (31, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 11, 10, 31, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (31, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+-- Venda 32 (D-3 18:50)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (32, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:50:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 85.00, NULL, NULL, 0.00, NULL, 85.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (32, 1, 100.00, 85.00, 15.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:50:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 140, 134, 32, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (32, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 10, 8, 32, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '18:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (32, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+-- Venda 33 (D-3 19:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (33, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'), NULL, 'CREDITO', 1, NULL, 3, 3, 59.00, NULL, NULL, 0.00, NULL, 59.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (33, 4, 59.00, 59.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'VENDA', -200, 996, 796, 11, 33, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 24, 23, 33, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (33, 11, 1, 25.00, 25.00, NULL, 0, NULL, 8.41);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (33, 11, 4, 1, 1, 200);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (33, 11, 9, 1, 1, NULL);
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 550, 450, 8, 33, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (33, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 23, 22, 33, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '19:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (33, 9, 1, 4.00, 4.00, NULL, 0, NULL, 2.00);
+
+-- Venda 34 (D-3 20:15)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (34, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '20:15:00'), NULL, 'DINHEIRO', 1, 6, 2, 2, 167.00, NULL, NULL, 0.00, NULL, 167.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (34, 1, 170.00, 167.00, 3.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '20:15:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (5, 'VENDA', -1, 6, 5, 34, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '20:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (34, 5, 1, 110.00, 110.00, NULL, 0, NULL, 78.00);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 134, 128, 34, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '20:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (34, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+
+-- Venda 35 (D-3 21:00)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (35, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:00:00'), NULL, 'DEBITO+DINHEIRO', 1, NULL, 2, 2, 60.00, NULL, NULL, 0.00, NULL, 60.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (35, 3, 40.00, 40.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:00:00'));
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (35, 1, 30.00, 20.00, 10.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:00:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 93, 87, 35, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (35, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -2, 28, 26, 35, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:00:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (35, 6, 2, 12.00, 24.00, NULL, 0, NULL, 6.00);
+
+-- Venda 36 (D-3 21:40)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (36, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:40:00'), NULL, 'PIX', 1, NULL, 3, 3, 25.00, NULL, NULL, 0.00, NULL, 25.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (36, 2, 25.00, 25.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:40:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -50, 450, 400, 8, 36, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (36, 8, 1, 15.00, 15.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -2, 53, 51, 36, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '21:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (36, 3, 2, 5.00, 10.00, NULL, 0, NULL, 3.50);
+
+-- Venda 37 (D-3 22:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (37, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '22:30:00'), NULL, 'DINHEIRO', 1, NULL, 1, 1, 90.00, 'VALOR', NULL, 5.00, 1, 85.00, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (37, 1, 100.00, 85.00, 15.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '22:30:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -4, 128, 124, 37, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '22:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (37, 1, 4, 9.50, 38.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 8, 6, 37, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '22:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (37, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 87, 83, 37, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '22:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (37, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+
+-- Venda 38 (D-3 23:15)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (38, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '23:15:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 36.50, NULL, NULL, 0.00, NULL, 36.50, 'CONCLUIDA', 0, 4);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (38, 1, 40.00, 36.50, 3.50, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '23:15:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -3, 124, 121, 38, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '23:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (38, 1, 3, 9.50, 28.50, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -2, 22, 20, 38, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 3 DAY), '23:15:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (38, 9, 2, 4.00, 8.00, NULL, 0, NULL, 2.00);
+
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'PERDA', -200, 796, 596, 11, NULL, 3, 'Drink Copão de Cavalo de Troia x1: Copo derramado no balcão', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:00:00'), 6.41);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'PERDA', -1, 20, 19, NULL, 3, 'Drink Copão de Cavalo de Troia x1: Copo derramado no balcão', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:00:00'), 2.00);
+
+-- Venda 39 (D-2 18:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (39, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:20:00'), NULL, 'PIX', 1, NULL, 2, 2, 81.00, NULL, NULL, 0.00, NULL, 81.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (39, 2, 81.00, 81.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:20:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 121, 115, 39, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (39, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -2, 26, 24, 39, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '18:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (39, 6, 2, 12.00, 24.00, NULL, 0, NULL, 6.00);
+
+-- Venda 40 (D-2 19:05)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (40, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:05:00'), NULL, 'FIADO', 0, 2, 2, 2, 34.00, NULL, NULL, 0.00, NULL, 34.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (40, 5, 34.00, 34.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:05:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 400, 300, 8, 40, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:05:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (40, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 19, 18, 40, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:05:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (40, 9, 1, 4.00, 4.00, NULL, 0, NULL, 2.00);
+
+-- Venda 41 (D-2 19:40)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (41, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:40:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 64.00, NULL, NULL, 0.00, NULL, 64.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (41, 1, 70.00, 64.00, 6.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:40:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 83, 77, 41, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (41, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 6, 4, 41, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '19:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (41, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+-- Devolução parcial 1 da venda 34 (D-2 20:30), reembolso em dinheiro
+INSERT INTO devolucao (id_devolucao, id_evento, id_caixa, id_funcionario, id_forma_reembolso, motivo, valor_total, criado_em) VALUES (1, 34, 5, 1, 1, 'Cliente devolveu o whisky lacrado e 1 Heineken sem gás', 119.50, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:30:00'));
+INSERT INTO devolucao_item (id_devolucao, id_produto, quantidade, valor, retorna_estoque) VALUES (1, 5, 1, 110.00, 1);
+INSERT INTO devolucao_item (id_devolucao, id_produto, quantidade, valor, retorna_estoque) VALUES (1, 1, 1, 9.50, 0);
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento, criado_em, id_devolucao) VALUES (5, 'DEVOLUCAO_DINHEIRO', 119.50, 'Cliente devolveu o whisky lacrado e 1 Heineken sem gás', 1, 34, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:30:00'), 1);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (5, 'DEVOLUCAO', 1, 5, 6, 34, 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:30:00'), NULL);
+
+-- Venda 42 (D-2 20:50)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (42, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:50:00'), NULL, 'CREDITO', 1, NULL, 3, 3, 70.00, NULL, NULL, 0.00, NULL, 70.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (42, 4, 70.00, 70.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:50:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'VENDA', -200, 596, 396, 11, 42, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:50:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 18, 17, 42, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (42, 11, 1, 25.00, 25.00, NULL, 0, NULL, 8.41);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (42, 11, 4, 1, 1, 200);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (42, 11, 9, 1, 1, NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (4, 'VENDA', -1, 13, 12, 42, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '20:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (42, 4, 1, 45.00, 45.00, NULL, 0, NULL, 32.00);
+
+-- Venda 43 (D-2 21:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (43, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '21:30:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 57.50, NULL, NULL, 0.00, NULL, 57.50, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (43, 1, 60.00, 57.50, 2.50, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '21:30:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -5, 115, 110, 43, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '21:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (43, 1, 5, 9.50, 47.50, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -2, 51, 49, 43, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '21:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (43, 3, 2, 5.00, 10.00, NULL, 0, NULL, 3.50);
+
+-- Venda 44 (D-2 22:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (44, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '22:20:00'), NULL, 'DEBITO', 1, NULL, 3, 3, 42.00, NULL, NULL, 0.00, NULL, 42.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (44, 3, 42.00, 42.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '22:20:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -100, 300, 200, 8, 44, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '22:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (44, 8, 2, 15.00, 30.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -1, 24, 23, 44, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '22:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (44, 6, 1, 12.00, 12.00, NULL, 0, NULL, 6.00);
+
+-- Venda 45 (D-2 23:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (45, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:10:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 46.00, NULL, NULL, 0.00, NULL, 46.00, 'CONCLUIDA', 0, 5);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (45, 1, 50.00, 46.00, 4.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:10:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 77, 73, 45, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (45, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -2, 17, 15, 45, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (45, 9, 2, 4.00, 8.00, NULL, 0, NULL, 2.00);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 4, 3, 45, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (45, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento, criado_em) VALUES (5, 'SANGRIA', 100.00, 'Sangria para o cofre', 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 2 DAY), '23:30:00'));
+
+INSERT INTO movimento_caixa (id_caixa, tipo, valor, motivo, id_funcionario, id_evento, criado_em) VALUES (6, 'ENTRADA_ADICIONAL', 30.00, 'Troco em moedas', 1, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '17:35:00'));
+
+-- Venda 46 (D-1 18:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (46, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:10:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 85.00, NULL, NULL, 0.00, NULL, 85.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (46, 1, 100.00, 85.00, 15.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:10:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -6, 110, 104, 46, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (46, 1, 6, 9.50, 57.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -2, 3, 1, 46, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (46, 10, 2, 14.00, 28.00, NULL, 0, NULL, 8.50);
+
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'AMOSTRA', -50, 200, 150, NULL, NULL, 3, 'Degustação para cliente', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:30:00'), 3.90);
+
+-- Venda 47 (D-1 18:45)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (47, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:45:00'), NULL, 'CREDITO', 1, NULL, 3, 3, 160.00, NULL, NULL, 0.00, NULL, 160.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (47, 4, 160.00, 160.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:45:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (5, 'VENDA', -1, 6, 5, 47, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:45:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -5, 23, 18, 47, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:45:00'), NULL);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 15, 14, 47, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '18:45:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (47, 12, 1, 160.00, 160.00, NULL, 0, NULL, 110.00);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (47, 12, 5, 1, 1, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (47, 12, 6, 5, 5, NULL);
+INSERT INTO evento_combo_item (id_evento, id_combo, id_componente, quantidade_por_combo, quantidade_total, quantidade_ml) VALUES (47, 12, 9, 1, 1, NULL);
+
+-- Recebimento de fiado 48 (D-1 19:15)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_valor, total, status, valores_estimados, id_caixa) VALUES (48, 'RECEBIMENTO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:15:00'), 'Pagamento parcial do fiado', 'Dinheiro', 1, 2, 2, 2, 50.00, 0.00, 50.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (48, 1, 50.00, 50.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:15:00'));
+
+-- Venda 49 (D-1 19:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (49, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:30:00'), NULL, 'PIX', 1, NULL, 2, 2, 40.00, NULL, NULL, 0.00, NULL, 40.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (49, 2, 40.00, 40.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:30:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -6, 73, 67, 49, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (49, 2, 6, 6.00, 36.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 14, 13, 49, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '19:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (49, 9, 1, 4.00, 4.00, NULL, 0, NULL, 2.00);
+
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'PERDA', -50, 150, 100, NULL, NULL, 3, 'Dose derramada ao servir', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:00:00'), 3.90);
+
+-- Recebimento de fiado 50 (D-1 20:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_valor, total, status, valores_estimados, id_caixa) VALUES (50, 'RECEBIMENTO', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:20:00'), 'Quitação do fiado', 'Pix', 1, 5, 2, 2, 38.00, 0.00, 38.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (50, 2, 38.00, 38.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:20:00'));
+
+-- Venda 51 (D-1 20:40)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (51, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:40:00'), NULL, 'DEBITO', 1, NULL, 2, 2, 50.00, NULL, NULL, 0.00, NULL, 50.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (51, 3, 50.00, 50.00, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:40:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -4, 104, 100, 51, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (51, 1, 4, 9.50, 38.00, NULL, 0, NULL, 5.50);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (6, 'VENDA', -1, 18, 17, 51, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '20:40:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (51, 6, 1, 12.00, 12.00, NULL, 0, NULL, 6.00);
+
+-- Venda 52 (D-1 21:20)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (52, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '21:20:00'), NULL, 'DINHEIRO', 1, NULL, 3, 3, 29.00, NULL, NULL, 0.00, NULL, 29.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (52, 1, 50.00, 29.00, 21.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '21:20:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -50, 100, 50, 8, 52, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '21:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (52, 8, 1, 15.00, 15.00, NULL, 0, NULL, 3.90);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (10, 'VENDA', -1, 1, 0, 52, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '21:20:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (52, 10, 1, 14.00, 14.00, NULL, 0, NULL, 8.50);
+
+-- Venda 53 (D-1 22:10)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (53, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:10:00'), NULL, 'PIX', 1, NULL, 2, 2, 52.50, NULL, NULL, 0.00, NULL, 52.50, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (53, 2, 52.50, 52.50, 0.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:10:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -4, 67, 63, 53, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (53, 2, 4, 6.00, 24.00, NULL, 0, NULL, 3.80);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (1, 'VENDA', -3, 100, 97, 53, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:10:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (53, 1, 3, 9.50, 28.50, NULL, 0, NULL, 5.50);
+
+-- Venda 54 (D-1 22:50)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (54, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:50:00'), NULL, 'DINHEIRO', 1, NULL, 2, 2, 19.00, NULL, NULL, 0.00, NULL, 19.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (54, 1, 20.00, 19.00, 1.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:50:00'));
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (9, 'VENDA', -1, 13, 12, 54, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (54, 9, 1, 4.00, 4.00, NULL, 0, NULL, 2.00);
+INSERT INTO movimento_estoque (id_produto, tipo, quantidade_delta, saldo_anterior, saldo_posterior, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (3, 'VENDA', -3, 49, 46, 54, 2, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '22:50:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (54, 3, 3, 5.00, 15.00, NULL, 0, NULL, 3.50);
+
+-- Venda 55 (D-1 23:30)
+INSERT INTO tbl_evento (id_evento, tipo, data_hora_evento, descricao, forma_pagamento, pago, tbl_cliente_id_cliente, tbl_funcionario_id_funcionario, id_funcionario_executor, subtotal, desconto_tipo, desconto_percentual, desconto_valor, id_funcionario_desconto, total, status, valores_estimados, id_caixa) VALUES (55, 'VENDA', TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:30:00'), NULL, 'DINHEIRO', 1, NULL, 3, 3, 15.00, NULL, NULL, 0.00, NULL, 15.00, 'CONCLUIDA', 0, 6);
+INSERT INTO evento_pagamento (id_evento, id_forma_pagamento, valor_recebido, valor_aplicado, troco, criado_em) VALUES (55, 1, 20.00, 15.00, 5.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:30:00'));
+INSERT INTO movimento_volume (id_unidade_bebida, tipo, ml_delta, ml_anterior, ml_posterior, id_produto_vendido, id_evento, id_funcionario, motivo, criado_em, custo_total) VALUES (2, 'VENDA', -50, 50, 0, 8, 55, 3, NULL, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:30:00'), NULL);
+INSERT INTO item_evento (id_evento, id_produto, quantidade, preco_unitario, subtotal_item, preco_cheio, desconto_promocao, id_promocao, custo_unitario) VALUES (55, 8, 1, 15.00, 15.00, NULL, 0, NULL, 3.90);
+
+-- 10.7 Promoção ativa: começa depois do fechamento de D-1 (nenhuma venda histórica cai na vigência) e vale
+-- até o fim de D+7 (vigência semiaberta). Só vendas novas a usam.
+INSERT INTO promocao (nome, alvo, id_produto, id_categoria, tipo_beneficio, valor, inicio_vigencia, fim_vigencia,
+                      ativo, id_funcionario_criador, criado_em) VALUES
+('Heineken 10% off', 'PRODUTO', 1, NULL, 'PERCENTUAL', 10.00, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:55:00'),
+ TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 8 DAY), '00:00:00'), 1, 1, TIMESTAMP(DATE_SUB(CURDATE(), INTERVAL 1 DAY), '23:55:00'));
+
+-- 10.8 Estoque final = último saldo_posterior do livro de cada produto
+UPDATE tbl_produto SET qtd_unidade = 97 WHERE id_produto = 1;  -- Cerveja Heineken Long Neck
+UPDATE tbl_produto SET qtd_unidade = 63 WHERE id_produto = 2;  -- Cerveja Amstel Latão
+UPDATE tbl_produto SET qtd_unidade = 46 WHERE id_produto = 3;  -- Refrigerante Coca-Cola Lata
+UPDATE tbl_produto SET qtd_unidade = 12 WHERE id_produto = 4;  -- Vodka Smirnoff 998ml
+UPDATE tbl_produto SET qtd_unidade = 5 WHERE id_produto = 5;  -- Whisky Red Label 1L
+UPDATE tbl_produto SET qtd_unidade = 17 WHERE id_produto = 6;  -- Energético Monster 473ml
+UPDATE tbl_produto SET qtd_unidade = 12 WHERE id_produto = 9;  -- Gelo de Coco Copão
+UPDATE tbl_produto SET qtd_unidade = 0 WHERE id_produto = 10;  -- Batata Pringles Original
+
+-- 10.9 saldo_devedor = extrato de fiado de cada cliente (vendas fiado ativas - recebimentos ativos -
+-- devoluções reembolsadas em fiado). Corrige também o saldo antigo do Carlos, que não batia com os eventos.
+UPDATE tbl_cliente c
+LEFT JOIN (
+    SELECT e.tbl_cliente_id_cliente AS id_cliente,
+           SUM(CASE
+                   WHEN e.tipo = 'RECEBIMENTO' THEN -COALESCE(e.total, 0)
+                   WHEN (SELECT COUNT(*) FROM evento_pagamento p WHERE p.id_evento = e.id_evento) > 0
+                       THEN (SELECT COALESCE(SUM(p.valor_aplicado), 0) FROM evento_pagamento p
+                             JOIN dmsao_forma_pagamento f ON f.id_forma_pagamento = p.id_forma_pagamento
+                             WHERE p.id_evento = e.id_evento AND f.gera_saldo_devedor = 1)
+                   WHEN e.pago = 0 THEN COALESCE(e.total, 0)
+                   ELSE 0 END) AS saldo
+    FROM tbl_evento e
+    WHERE e.tipo IN ('VENDA', 'RECEBIMENTO') AND e.status = 'CONCLUIDA' AND e.tbl_cliente_id_cliente IS NOT NULL
+    GROUP BY e.tbl_cliente_id_cliente
+) x ON x.id_cliente = c.id_cliente
+LEFT JOIN (
+    SELECT e.tbl_cliente_id_cliente AS id_cliente, SUM(d.valor_total) AS devolvido
+    FROM devolucao d
+    JOIN tbl_evento e ON e.id_evento = d.id_evento
+    JOIN dmsao_forma_pagamento f ON f.id_forma_pagamento = d.id_forma_reembolso
+    WHERE f.gera_saldo_devedor = 1
+    GROUP BY e.tbl_cliente_id_cliente
+) y ON y.id_cliente = c.id_cliente
+SET c.saldo_devedor = COALESCE(x.saldo, 0) - COALESCE(y.devolvido, 0);
+
 SELEcT * FROM tbl_funcionario;
 
 -- GRAFICO Visao Detalhada de Vendas Diarias (usa o total gravado na venda, nunca o preço atual do produto)

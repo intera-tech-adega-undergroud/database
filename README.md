@@ -19,6 +19,7 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_migration_019.sql` | Cenários da 019 (composição do combo na venda). Exige a 017 aplicada; **aplica a migration 019 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_022.sql` | Cenários da 022 (ml por ingrediente na composição). Exige a 017 e a 019 aplicadas; **aplica a migration 022 duas vezes** e roda as regras numa transação com `ROLLBACK`: linha em ml válida passa; ml 0, negativo ou com quantidade 2 é recusado; linha em unidades continua passando; existentes ficam com `quantidade_ml` NULL na 1ª aplicação (se a 022 já estava aplicada, confere que reaplicar não altera `quantidade_ml`). Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_023.sql` | Cenários da 023 (`custo_total` em `movimento_estoque` e `movimento_volume`). Exige a 015 e a 017 aplicadas; **aplica a migration 023 duas vezes** e roda as regras numa transação com `ROLLBACK`: a coluna aceita NULL, 0 e valor positivo e recusa negativo; existentes ficam NULL na 1ª aplicação. Não recria o banco: para provar que banco do zero e migrations em sequência dão o mesmo resultado, rode este arquivo no banco migrado e num banco recriado pelo `script_create_database.sql` (os cenários "Schema" conferem a mesma definição nos dois). Mesmo comando, trocando o nome do arquivo. |
+| `validacao/cenarios_aceite_seed_demo.sql` | Conferência dos dados de demonstração (seção 10 do script): pagamentos x total, livros de estoque e volume x saldo final, saldo devedor x extrato, caixas x `vw_caixa_resumo`, hoje vazio, reposição e contagens. Só leitura; rode no dia em que o banco foi criado. Mesmo comando, trocando o nome do arquivo. |
 | `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 023 + cenários de aceite. Ver "Aplicar as migrations 011 a 023 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
@@ -26,8 +27,19 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 
 Execute o `script_create_database.sql` inteiro.
 
-**Perfis do seed:** `admin` e `barman_igor` são administradores, com as 21 permissões. `caixa_lucas` é vendedor,
-com `produtos_ver`, `estoque_ver`, `vendas_registrar`, `vendas_historico` e `caixa_abrir_fechar`.
+**Perfis do seed:** `admin` é administrador, com as 21 permissões. `caixa_lucas` é vendedor, com `produtos_ver`,
+`estoque_ver`, `vendas_registrar`, `vendas_historico` e `caixa_abrir_fechar`. `barman_igor` é barman, com
+`produtos_ver`, `estoque_ver`, `estoque_entrada`, `estoque_perdas`, `estoque_historico` e `vendas_registrar`
+(a seção 2 do script concede todas e a seção 10 retira as que não são de barman).
+
+**Dados de demonstração:** a seção 10 do script cria 6 dias de histórico (D-6 a D-1): um caixa fechado por dia
+(`caixa_lucas`, com sangrias, suprimentos e diferenças de contagem), 45 vendas de todos os produtos com
+pagamentos (inclusive divididos e fiado), descontos, 1 cancelamento, 1 devolução parcial, recebimentos de fiado,
+entradas, perdas e amostra, livros de estoque e de volume encadeados com o estoque final, custos dos produtos, os
+clientes Rafael Mendes e Juninho e a promoção ativa `Heineken 10% off`. As datas são relativas ao dia em que o
+script roda, e **hoje fica vazio** (nenhuma venda e nenhum caixa aberto), para abrir o caixa ao vivo. Para
+conferir, no mesmo dia da criação, rode `validacao/cenarios_aceite_seed_demo.sql` (só leitura; todas as linhas
+devem mostrar `PASS`).
 
 **Banco antigo na sua máquina:** para ficar com esse seed, execute o novo `script_create_database.sql`. Ele
 **APAGA todos os dados** do banco `adega_underground` (`DROP DATABASE`): faça backup antes se precisar deles.
