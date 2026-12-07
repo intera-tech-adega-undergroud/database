@@ -17,7 +17,8 @@ Scripts do banco MySQL `adega_underground`, compartilhado pelo back-end e pelos 
 | `validacao/cenarios_aceite_migration_017.sql` | Cenários da 017 (índices do histórico de estoque e do extrato do cliente, autor e motivo em perda/amostra/ajuste de estoque, `CHECK`s do combo). Exige a 012 aplicada; mostra a contagem de violações, **aplica a migration 017 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_018.sql` | Cenários da 018 (promoção: vigência, produto e categoria, `CHECK`s da promoção e do item; vendas antigas, `vw_caixa_resumo` e totais iguais, limitados aos eventos e caixas que existiam no início do arquivo). **Aplica a migration 018 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
 | `validacao/cenarios_aceite_migration_019.sql` | Cenários da 019 (composição do combo na venda). Exige a 017 aplicada; **aplica a migration 019 duas vezes** e roda as regras numa transação com `ROLLBACK`. Mesmo comando, trocando o nome do arquivo. |
-| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 021 + cenários de aceite. Ver "Aplicar as migrations 011 a 021 com o script". |
+| `validacao/cenarios_aceite_migration_022.sql` | Cenários da 022 (ml por ingrediente na composição). Exige a 017 e a 019 aplicadas; **aplica a migration 022 duas vezes** e roda as regras numa transação com `ROLLBACK`: linha em ml válida passa; ml 0, negativo ou com quantidade 2 é recusado; linha em unidades continua passando; existentes ficam com `quantidade_ml` NULL na 1ª aplicação (se a 022 já estava aplicada, confere que reaplicar não altera `quantidade_ml`). Mesmo comando, trocando o nome do arquivo. |
+| `scripts/aplicar-migrations.ps1` | Windows/PowerShell: backup + migrations 011 a 022 + cenários de aceite. Ver "Aplicar as migrations 011 a 022 com o script". |
 | `.gitignore` | Ignora `backup-*.sql` e `*.bak` (backups contêm dados do banco e **nunca** são versionados). |
 
 ## Banco novo
@@ -83,16 +84,19 @@ Pelo terminal, use sempre `mysql --default-character-set=utf8mb4 -u root -p < ar
 15. A `021` só corrige dados: `UPDATE tbl_produto SET imagem = NULL WHERE imagem = 'amstel_latao.png'` (imagem do
     seed que não é URL e é rejeitada pelo front). O `script_create_database.sql` já insere NULL. Re-executável: na
     segunda vez não altera nenhuma linha.
+16. A `022` cria `quantidade_ml` (INT NULL) em `tbl_combo` e em `evento_combo_item`, com os `CHECK`s `chk_combo_ml` e
+    `chk_evento_combo_item_ml`: linha em ml = 1 porção de `quantidade_ml` ml (quantidade 1); ml total na venda =
+    `quantidade_ml x quantidade_total`. Linha em unidades fica com NULL. Sem backfill: dados existentes ficam NULL.
 
-## Aplicar as migrations 011 a 021 com o script (Windows)
+## Aplicar as migrations 011 a 022 com o script (Windows)
 
-`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 021, e
+`scripts/aplicar-migrations.ps1` faz, nesta ordem: backup do banco, aplicação das migrations 011 a 022, e
 execução dos cenários de aceite de `validacao/` que existirem (`step0`, `caixa_passo2`, `devolucao_parcial`,
-`migration_015` a `migration_019`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
+`migration_015` a `migration_019` e `migration_022`). Para a 003 a 010, siga os passos de "Banco já existente" acima.
 
 **Quando rodar:** no banco de **desenvolvimento**, depois de baixar migrations novas, ou para reaplicar e
 conferir tudo (as migrations são idempotentes). Não use em produção: os cenários aplicam de novo a 011, a
-012 e da 015 à 019 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015, a 017 ou a 018 mostrar uma linha
+012, da 015 à 019 e a 022 e inserem dados de teste (desfeitos com `ROLLBACK`). Se a 015, a 017 ou a 018 mostrar uma linha
 `AVISO`, há dados que violam o `CHECK` novo: ele não é criado e o cenário correspondente sai como `FALHA`.
 **Ordem da view:** a 011, a 012 e a 016 recriam a `vw_caixa_resumo`. Os cenários do passo 2 e da devolução parcial
 reaplicam a 011/012 e voltam a view à versão antiga por alguns instantes; o cenário da 016 roda depois e a deixa na

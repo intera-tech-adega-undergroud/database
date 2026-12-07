@@ -147,12 +147,15 @@ CREATE TABLE tbl_combo (
     tbl_produto_id_combo INT NOT NULL,
     tbl_produto_id_produto INT NOT NULL,
     quantidade_produto INT NOT NULL,
+    -- Linha em ml (migration 022): "1 porção de quantidade_ml ml" (quantidade_produto = 1). Em unidades: NULL.
+    quantidade_ml INT NULL,
     PRIMARY KEY (tbl_produto_id_combo, tbl_produto_id_produto),
     CONSTRAINT fk_combo_principal FOREIGN KEY (tbl_produto_id_combo) REFERENCES tbl_produto(id_produto),
     CONSTRAINT fk_combo_item FOREIGN KEY (tbl_produto_id_produto) REFERENCES tbl_produto(id_produto),
     -- Quantidade positiva e combo nunca componente de si mesmo (migration 017).
     CONSTRAINT chk_combo_quantidade CHECK (quantidade_produto > 0),
-    CONSTRAINT chk_combo_sem_auto_referencia CHECK (tbl_produto_id_combo <> tbl_produto_id_produto)
+    CONSTRAINT chk_combo_sem_auto_referencia CHECK (tbl_produto_id_combo <> tbl_produto_id_produto),
+    CONSTRAINT chk_combo_ml CHECK (quantidade_ml IS NULL OR (quantidade_ml > 0 AND quantidade_produto = 1))
 );
 
 -- 8. Tabela de Unidade de Bebida (Controle de Fracionados)
@@ -581,6 +584,8 @@ CREATE TABLE evento_combo_item (
     id_componente INT NOT NULL,
     quantidade_por_combo INT NOT NULL,
     quantidade_total INT NOT NULL,
+    -- Linha em ml (migration 022): ml total = quantidade_ml x quantidade_total. Em unidades: NULL.
+    quantidade_ml INT NULL,
     PRIMARY KEY (id_evento, id_combo, id_componente),
     CONSTRAINT fk_evento_combo_item_item FOREIGN KEY (id_evento, id_combo)
         REFERENCES item_evento(id_evento, id_produto),
@@ -588,6 +593,7 @@ CREATE TABLE evento_combo_item (
     CONSTRAINT chk_evento_combo_item_quantidade CHECK (
         quantidade_por_combo > 0 AND quantidade_total > 0 AND MOD(quantidade_total, quantidade_por_combo) = 0),
     CONSTRAINT chk_evento_combo_item_sem_auto_referencia CHECK (id_combo <> id_componente),
+    CONSTRAINT chk_evento_combo_item_ml CHECK (quantidade_ml IS NULL OR (quantidade_ml > 0 AND quantidade_por_combo = 1)),
     INDEX idx_evento_combo_item_componente (id_componente)
 );
 
@@ -685,7 +691,7 @@ VALUES
 ('Batata Pringles Original', 14.00, 1, 'N/D', NULL, 3, NULL, 10, 22, NULL),
 
 -- Drinks preparados
-('Copão de Cavalo de Troia', 25.00, 1, 'N/D', 200, 4, NULL, 0, 0, 4),
+('Copão de Cavalo de Troia', 25.00, 1, 'N/D', 200, 4, NULL, 0, 0, NULL),
 
 -- Combos (O produto "Combo" possui um preço cheio)
 ('Combo Red Label + 5 Monster + Gelo', 160.00, 1, 'N/D', 250, 5, NULL, 0, 0, 5);
@@ -753,6 +759,12 @@ INSERT INTO tbl_combo (tbl_produto_id_combo, tbl_produto_id_produto, quantidade_
 (12, 5, 1),  -- 1 Whisky Red Label 1L
 (12, 6, 5),  -- 5 Energéticos Monster
 (12, 9, 1);  -- 1 Gelo de coco
+
+-- Dados de exemplo (migration 022): composição do drink 11 (Copão de Cavalo de Troia) com ml por ingrediente.
+-- Linha em ml = 1 porção de quantidade_ml ml (quantidade_produto 1); linha em unidades fica com quantidade_ml NULL.
+INSERT INTO tbl_combo (tbl_produto_id_combo, tbl_produto_id_produto, quantidade_produto, quantidade_ml) VALUES
+(11, 4, 1, 200),   -- 200 ml da Vodka Smirnoff 998ml
+(11, 9, 1, NULL);  -- 1 Gelo de Coco Copão
 
 -- =========================================================================
 -- 8. UNIDADE DE BEBIDA FRACIONADA (tbl_unidade_bebida)
