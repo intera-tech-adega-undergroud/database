@@ -344,6 +344,8 @@ CREATE TABLE movimento_volume (
     id_funcionario INT NULL,
     motivo VARCHAR(255) NULL,
     criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- R$ do que saiu, congelado no movimento; só PERDA e AMOSTRA; NULL = sem custo confiável ou outro tipo (migration 023)
+    custo_total DECIMAL(12,2) NULL,
     CONSTRAINT fk_movimento_volume_unidade FOREIGN KEY (id_unidade_bebida) REFERENCES tbl_unidade_bebida(id_unidade_bebida),
     CONSTRAINT fk_movimento_volume_produto FOREIGN KEY (id_produto_vendido) REFERENCES tbl_produto(id_produto),
     CONSTRAINT fk_movimento_volume_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
@@ -358,6 +360,7 @@ CREATE TABLE movimento_volume (
     CONSTRAINT chk_movimento_volume_responsavel CHECK (
         tipo NOT IN ('PERDA','AMOSTRA','AJUSTE')
         OR (id_funcionario IS NOT NULL AND motivo IS NOT NULL AND CHAR_LENGTH(TRIM(motivo)) > 0)),
+    CONSTRAINT chk_movimento_volume_custo CHECK (custo_total IS NULL OR custo_total >= 0),
     INDEX idx_movimento_volume_unidade (id_unidade_bebida, criado_em),
     INDEX idx_movimento_volume_evento (id_evento),
     INDEX idx_movimento_volume_tipo_criado (tipo, criado_em)  -- perdas/amostras/ajustes por período (migration 015)
@@ -375,6 +378,8 @@ CREATE TABLE movimento_estoque (
     id_funcionario INT NULL,
     motivo VARCHAR(255) NULL,
     criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- R$ do que saiu, congelado no movimento; só PERDA e AMOSTRA; NULL = sem custo confiável ou outro tipo (migration 023)
+    custo_total DECIMAL(12,2) NULL,
     CONSTRAINT fk_movimento_estoque_produto FOREIGN KEY (id_produto) REFERENCES tbl_produto(id_produto),
     CONSTRAINT fk_movimento_estoque_evento FOREIGN KEY (id_evento) REFERENCES tbl_evento(id_evento),
     CONSTRAINT fk_movimento_estoque_funcionario FOREIGN KEY (id_funcionario) REFERENCES tbl_funcionario(id_funcionario),
@@ -383,6 +388,7 @@ CREATE TABLE movimento_estoque (
     CONSTRAINT chk_movimento_estoque_responsavel CHECK (
         tipo NOT IN ('PERDA','AMOSTRA','AJUSTE')
         OR (id_funcionario IS NOT NULL AND motivo IS NOT NULL AND CHAR_LENGTH(TRIM(motivo)) > 0)),
+    CONSTRAINT chk_movimento_estoque_custo CHECK (custo_total IS NULL OR custo_total >= 0),
     INDEX idx_movimento_estoque_produto (id_produto, criado_em),
     INDEX idx_movimento_estoque_evento (id_evento),
     INDEX idx_movimento_estoque_tipo_criado (tipo, criado_em),  -- perdas/amostras/ajustes por período (migration 015)
