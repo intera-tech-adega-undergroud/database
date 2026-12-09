@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git merge:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(git reset:*)",
+      "Bash(git clean:*)",
+      "Bash(mysql:*)",
+      "Bash(mysqldump:*)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  }
+}

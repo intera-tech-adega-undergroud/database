@@ -1,0 +1,3 @@
+# Backups gerados pelo scripts/aplicar-migrations.ps1 (contêm dados do banco: nunca versionar)
+backup-*.sql
+*.bak
